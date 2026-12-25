@@ -338,15 +338,6 @@ export const ValidationBounds = Object.freeze({
   GENERIC_DUR: Object.freeze({ MIN: 2, MAX: 150 }),
 });
 
-export const RailSpec = Object.freeze({
-  X_START: 48,
-  X_END: 712,
-  SPAN_MIN: 60,
-  TICKS_MIN: Object.freeze([0, 15, 30, 45, 60]),
-  LABEL_MIN_GAP_PX: 58,
-  LABEL_RIGHT_PAD_PX: 36,
-});
-
 export const RefreshDefaults = Object.freeze({
   DEBOUNCE_SEC: 600,
   CLUSTER_SEC: 300,

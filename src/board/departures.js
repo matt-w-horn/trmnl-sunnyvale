@@ -10,7 +10,6 @@ import {
   Direction,
   DirectionList,
   FetchJobKind,
-  RailSpec,
   RefreshDefaults,
   ScheduleKind,
   ScheduleKindList,
@@ -38,7 +37,7 @@ import { WeatherFormatter } from "./weather.js";
  * @typedef {import("../gtfs/parser.js").ScheduleData} ScheduleData
  * @typedef {import("./alerts.js").ServiceAlert} ServiceAlert
  * @typedef {{ dep: number, code: ServiceCodeValue, dur: number, dest: DestinationValue }} TrainMetaEntry
- * @typedef {{ train: string, type: ServiceTypeValue, label: string, badge: string, svc_title: string, dep: string, mer: string, dep_short: string, dur: string, arr: string, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, mins_away: number, epoch_ms: number, sub_enamel: string, sub_rail: string, hero_sub: string, follow_lbl: string }} DepartureRow
+ * @typedef {{ train: string, type: ServiceTypeValue, label: string, badge: string, svc_title: string, dep: string, mer: string, dep_short: string, dur: string, arr: string, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, mins_away: number, epoch_ms: number, hero_sub: string, follow_lbl: string }} DepartureRow
  */
 
 export const SUNNYVALE_STOPS = Object.freeze({
@@ -147,51 +146,32 @@ export class BoardBuilder {
   }
 
   /**
-   * @param {{ direction: DirectionValue, svc: { type: ServiceTypeValue, label: string, badge: string }, train: string, dur: number | null, arrMin: number | null, dest: DestinationValue, delay: number, canceled: boolean }} params
+   * @param {{ direction: DirectionValue, svc: { type: ServiceTypeValue, label: string, badge: string }, train: string, dur: number | null, dest: DestinationValue, delay: number, canceled: boolean }} params
    */
-  #buildDetailStrings({ direction, svc, train, dur, arrMin, dest, delay, canceled }) {
+  #buildDetailStrings({ direction, svc, train, dur, dest, delay, canceled }) {
     const svcTitle = train ? `${svc.label} ${train}` : svc.label;
     const shortSvc = BoardBuilder.#shortServiceLabel(svc.type);
 
     if (canceled) {
       return {
-        sub_enamel: "Canceled",
-        sub_rail: "Canceled",
         hero_sub: `${svcTitle} · Canceled`,
         follow_lbl: train ? `${shortSvc} ${train} Canc` : `${shortSvc} Canc`,
       };
     }
 
     const isDelayed = delay >= BoardLimits.DELAY_REPORT_MIN;
-    const delayTag = isDelayed ? ` +${delay}m` : "";
     const durStr = dur != null && dur > 0 ? `${dur}m` : "";
-    const arrStr = arrMin != null ? `arr ${this.#clock.timeParts(arrMin, this.#use24h).hm}` : "";
-
-    let subEnamel = "";
-    let subRail = "";
     let heroSub = "";
 
-    if (dest === Destination.NONSTOP) {
-      subEnamel = durStr ? `${durStr} · Nonstop${delayTag}` : `Nonstop${delayTag}`;
-      subRail = `Nonstop${delayTag}`;
-      heroSub = isDelayed
-        ? `${svcTitle} · late +${delay}m`
-        : `${svcTitle} · ${durStr ? `${durStr} Nonstop` : "Nonstop"}`;
+    if (isDelayed) {
+      heroSub = `${svcTitle} · late +${delay}m`;
+    } else if (dest === Destination.NONSTOP) {
+      heroSub = `${svcTitle} · ${durStr ? `${durStr} Nonstop` : "Nonstop"}`;
     } else if (dest === Destination.TAMIEN || dest === Destination.GILROY) {
-      subEnamel = durStr ? `${durStr} · ${dest}${delayTag}` : `${dest}${delayTag}`;
-      subRail = `${dest}${delayTag}`;
-      heroSub = isDelayed
-        ? `${svcTitle} · late +${delay}m`
-        : [svcTitle, durStr, dest].filter(Boolean).join(" · ");
+      heroSub = [svcTitle, durStr, dest].filter(Boolean).join(" · ");
     } else {
-      subEnamel = [durStr, delayTag ? `late${delayTag}` : arrStr].filter(Boolean).join(" · ");
-      subRail = delayTag
-        ? `${durStr}${delayTag}`.trim()
-        : durStr || (direction === Direction.NB ? Destination.SF : Destination.SJ);
       const toLbl = direction === Direction.NB ? "to SF" : "to SJ";
-      heroSub = isDelayed
-        ? `${svcTitle} · late +${delay}m`
-        : `${svcTitle} · ${durStr ? `${durStr} ${toLbl}` : toLbl}`;
+      heroSub = `${svcTitle} · ${durStr ? `${durStr} ${toLbl}` : toLbl}`;
     }
 
     const followLbl = isDelayed
@@ -200,7 +180,7 @@ export class BoardBuilder {
         : `${shortSvc} +${delay}m`
       : svcTitle;
 
-    return { sub_enamel: subEnamel, sub_rail: subRail, hero_sub: heroSub, follow_lbl: followLbl };
+    return { hero_sub: heroSub, follow_lbl: followLbl };
   }
 
   /**
@@ -275,7 +255,6 @@ export class BoardBuilder {
         svc,
         train,
         dur,
-        arrMin,
         dest,
         delay,
         canceled,
@@ -346,7 +325,6 @@ export class BoardBuilder {
           svc,
           train,
           dur,
-          arrMin,
           dest,
           delay: 0,
           canceled: false,
@@ -437,44 +415,6 @@ export class BoardBuilder {
   }
 
   /**
-   * @param {DepartureRow[]} nbList
-   * @param {DepartureRow[]} sbList
-   * @param {Date | string | number} nowDate
-   */
-  computeRail(nbList, sbList, nowDate) {
-    const nowParts = this.#clock.getParts(nowDate);
-    const ticks = RailSpec.TICKS_MIN.map((offset, idx) => ({
-      label: this.#clock.formatTime12(nowParts.minOfDay + offset),
-      x: Math.round(
-        RailSpec.X_START + (offset / RailSpec.SPAN_MIN) * (RailSpec.X_END - RailSpec.X_START)
-      ),
-      anchor: idx === RailSpec.TICKS_MIN.length - 1 ? "end" : "middle",
-    }));
-
-    /** @param {DepartureRow[]} list */
-    const project = (list) => {
-      /** @type {Array<{ x: number, dep: string, type: ServiceTypeValue, show_label: boolean }>} */
-      const pts = [];
-      let lastLabelX = -1000;
-      for (const item of list) {
-        if (item.canceled || item.mins_away < 0 || item.mins_away > RailSpec.SPAN_MIN) continue;
-        const x = Math.round(
-          RailSpec.X_START +
-            (item.mins_away / RailSpec.SPAN_MIN) * (RailSpec.X_END - RailSpec.X_START)
-        );
-        const show_label =
-          x - lastLabelX >= RailSpec.LABEL_MIN_GAP_PX &&
-          x <= RailSpec.X_END - RailSpec.LABEL_RIGHT_PAD_PX;
-        if (show_label) lastLabelX = x;
-        pts.push({ x, dep: item.dep, type: item.type, show_label });
-      }
-      return pts;
-    };
-
-    return { ticks, nb: project(nbList), sb: project(sbList) };
-  }
-
-  /**
    * @param {Date | string | number} nowDate
    * @param {DepartureRow[]} nbList
    * @param {DepartureRow[]} sbList
@@ -551,19 +491,6 @@ export class BoardBuilder {
       const elapsed = minNow - depMin;
       return elapsed >= 1 && elapsed <= windowMin;
     });
-  }
-
-  /** @param {Date | string | number} nowDate */
-  getCadenceFooter(nowDate) {
-    const parts = this.#clock.getParts(nowDate);
-    if (this.#clock.isWeekendSchedule(parts, this.#schedule)) {
-      return "Weekend hourly  NB :01 :31 · SB :29 :59";
-    }
-    const h = parts.hour;
-    if ((h >= 6 && h < 10) || (h >= 15 && h < 19)) {
-      return "NB :12 :32 :42 :57 · SB :09 :28 :43 :58";
-    }
-    return "Off-peak  NB :12 :42 · SB :28 :58";
   }
 
   /** @param {DepartureRow[]} list */
@@ -721,13 +648,11 @@ export class BoardBuilder {
       source,
       as_of: asOf,
       status_label: source === BoardSource.LIVE ? `Live · ${asOf}` : `OFFLINE · SCHED ${asOf}`,
-      cadence_footer: this.getCadenceFooter(nowDate),
       next_refresh_seconds: this.computeNextRefreshSeconds(nowDate, nbFull, sbFull),
       alert,
       wx,
       nb: BoardBuilder.#stripInternalFields(nbFull),
       sb: BoardBuilder.#stripInternalFields(sbFull),
-      rail: this.computeRail(nbFull, sbFull, nowDate),
     };
   }
 }

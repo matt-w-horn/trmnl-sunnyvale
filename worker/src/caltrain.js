@@ -116,15 +116,6 @@ export function getScheduledDepartures(
 }
 
 /**
- * @param {DepartureRow[]} nbList
- * @param {DepartureRow[]} sbList
- * @param {Date | string | number} nowDate
- */
-export function computeRail(nbList, sbList, nowDate) {
-  return DEFAULT_BOARD.computeRail(nbList, sbList, nowDate);
-}
-
-/**
  * @param {Date | string | number} nowDate
  * @param {DepartureRow[]} nbList
  * @param {DepartureRow[]} sbList
@@ -144,15 +135,6 @@ export function shouldPushWebhook(
 ) {
   const builder = schedule === SCHEDULE ? DEFAULT_BOARD : new BoardBuilder({ schedule });
   return builder.shouldPushWebhook(nowDate, { windowMin });
-}
-
-/**
- * @param {Date | string | number} nowDate
- * @param {ScheduleData} [schedule]
- */
-export function getCadenceFooter(nowDate, schedule = SCHEDULE) {
-  const builder = schedule === SCHEDULE ? DEFAULT_BOARD : new BoardBuilder({ schedule });
-  return builder.getCadenceFooter(nowDate);
 }
 
 /**

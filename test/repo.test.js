@@ -12,13 +12,7 @@ import { SCHEDULE } from "../worker/src/schedule.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ALLOWED_BWRY_HEX = new Set(["#000000", "#FFFFFF", "#FF0000", "#FFFF00"]);
-const PLUGIN_DIRS = [
-  "caltrain-minimal-focus",
-  "caltrain-mta-enamel",
-  "caltrain-mta-rail",
-  "weather-evening-braun",
-  "weather-midday-minimal",
-];
+const PLUGIN_DIRS = ["caltrain-minimal-focus"];
 
 function makeFixedDateClass(fixedIso) {
   const fixedMs = Date.parse(fixedIso);
@@ -69,11 +63,8 @@ function loadTransformSandbox(relPath, fetchMock, { fixedIso = null } = {}) {
   return ctx;
 }
 
-test("Embedded GTFS SCHEDULE in every transform.js matches worker/src/schedule.js exactly", () => {
-  for (const rel of [
-    "caltrain-minimal-focus/src/transform.js",
-    "caltrain-mta-enamel/src/transform.js",
-  ]) {
+test("Embedded GTFS SCHEDULE in caltrain-minimal-focus/src/transform.js matches worker/src/schedule.js exactly", () => {
+  for (const rel of ["caltrain-minimal-focus/src/transform.js"]) {
     const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
     const embedded = vm.runInNewContext(`${src}\n;SCHEDULE;`, {
       Intl,
@@ -405,61 +396,6 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
     );
   }
   assert.match(liquid, /\{%\s*else\s*%\}/, "full.liquid missing default sun SVG branch");
-});
-
-test("Archival caltrain-mta-enamel transform.js executes live mocked and offline fallback cleanly under 5KB", async () => {
-  const fixedIso = "2026-12-24T15:25:00Z";
-  const offlineCtx = loadTransformSandbox(
-    "caltrain-mta-enamel/src/transform.js",
-    async () => {
-      throw new Error("offline");
-    },
-    { fixedIso }
-  );
-  const offline = JSON.parse(JSON.stringify(await offlineCtx.run({})));
-  assert.equal(offline.source, "schedule");
-  assert.equal(offline.nb.length, 4);
-  assert.equal(offline.sb.length, 4);
-  assert.ok(Buffer.byteLength(JSON.stringify(offline), "utf8") < 5000);
-
-  const liveCtx = loadTransformSandbox(
-    "caltrain-mta-enamel/src/transform.js",
-    async () =>
-      new Response(
-        JSON.stringify({
-          ServiceDelivery: {
-            StopMonitoringDelivery: {
-              MonitoredStopVisit: [
-                {
-                  MonitoredVehicleJourney: {
-                    LineRef: "Express",
-                    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: "507" },
-                    DestinationName: "San Francisco",
-                    MonitoredCall: {
-                      AimedDepartureTime: "2026-12-24T15:32:00Z",
-                      ExpectedDepartureTime: "2026-12-24T15:32:00Z",
-                    },
-                  },
-                },
-              ],
-            },
-          },
-        }),
-        { status: 200 }
-      ),
-    { fixedIso }
-  );
-  const live = JSON.parse(
-    JSON.stringify(
-      await liveCtx.run({
-        trmnl: { plugin_settings: { custom_fields_values: { api_key: "test-key" } } },
-      })
-    )
-  );
-  assert.equal(live.source, "live");
-  assert.equal(live.nb[0].train, "507");
-  assert.equal(live.nb.length, 4);
-  assert.equal(live.sb.length, 4);
 });
 
 test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, warm cache, 304 ETag, corrupt rollback, and pre-polled weather", async () => {

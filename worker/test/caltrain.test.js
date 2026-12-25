@@ -5,7 +5,6 @@ import {
   buildBoardPayload,
   classifyService,
   computeNextRefreshSeconds,
-  computeRail,
   formatTime12,
   getPacificParts,
   getScheduledDepartures,
@@ -338,10 +337,10 @@ test("parseStopMonitoring handles BOM, Siri wrapper, single-object visit, dwell 
   assert.equal(multi.length, 2, "Departed train 109 must be dropped");
   assert.equal(multi[0].train, "111");
   assert.equal(multi[0].canceled, true);
-  assert.equal(multi[0].sub_enamel, "Canceled");
+  assert.equal(multi[0].hero_sub, "Local 111 · Canceled");
   assert.equal(multi[1].train, "409");
   assert.equal(multi[1].delay, 6);
-  assert.match(multi[1].sub_enamel, /\+6m/);
+  assert.match(multi[1].hero_sub, /\+6m/);
 });
 
 test("Weekday peak schedule matches Sunnyvale 7:25 AM verified departures", () => {
@@ -366,7 +365,6 @@ test("Holiday weekday (Christmas 2026-12-25) automatically uses Weekend 6xx sche
   assert.equal(board.source, "schedule");
   assert.equal(board.nb[0].train, "603");
   assert.equal(board.nb[0].dep, "7:41");
-  assert.match(board.cadence_footer, /Weekend/);
 });
 
 test("Post-midnight (00:15 AM) captures previous service day's 174 (12:28) and 176 (1:08) SB trains", () => {
@@ -380,17 +378,13 @@ test("Post-midnight (00:15 AM) captures previous service day's 174 (12:28) and 1
   assert.equal(sb[2].dep, "5:58");
 });
 
-test("Deep overnight gap (2:15 AM) wraps to morning schedule and yields empty 60m rail", async () => {
+test("Deep overnight gap (2:15 AM) wraps to morning schedule cleanly", async () => {
   const overnight = new Date("2026-12-24T02:15:00-08:00");
   const board = await buildBoardPayload({ apiKey: "", now: overnight, includeWeather: false });
   assert.equal(board.nb.length, 4);
   assert.equal(board.sb.length, 4);
   assert.equal(board.nb[0].dep, "4:57");
   assert.equal(board.sb[0].dep, "5:58");
-  assert.equal(board.rail.nb.length, 0);
-  assert.equal(board.rail.sb.length, 0);
-  assert.equal(board.rail.ticks.length, 5);
-  assert.equal(board.rail.ticks[0].label, "2:15");
 });
 
 test("PDT summer timezone formats Pacific wall clock accurately", async () => {
@@ -398,22 +392,6 @@ test("PDT summer timezone formats Pacific wall clock accurately", async () => {
   const board = await buildBoardPayload({ apiKey: "", now: summer, includeWeather: false });
   assert.equal(board.as_of, "7:25 AM");
   assert.equal(board.nb[0].train, "507");
-});
-
-test("computeRail suppresses overlapping labels when two trains bunch closely and omits canceled", () => {
-  const now = new Date("2026-12-24T07:25:00-08:00");
-  const rail = computeRail(
-    [
-      { dep: "7:32", type: "express", badge: "5", mins_away: 7, canceled: false },
-      { dep: "7:34", type: "local", badge: "1", mins_away: 9, canceled: false },
-      { dep: "7:45", type: "limited", badge: "4", mins_away: 20, canceled: true },
-    ],
-    [],
-    now
-  );
-  assert.equal(rail.nb.length, 2, "Canceled train must be omitted from rail");
-  assert.equal(rail.nb[0].show_label, true);
-  assert.equal(rail.nb[1].show_label, false, "Bunched train 2m later hides colliding label");
 });
 
 test("Graceful fallback on missing key, HTTP 429/500, malformed JSON, and network timeout", async () => {
@@ -1627,6 +1605,5 @@ test("LIVE 511 API integration test (runs when API_511_KEY env var is set)", asy
     board.sb.some((x) => x.live),
     "Expected at least 1 live SB train"
   );
-  assert.equal(board.rail.ticks.length, 5);
   assert.equal(board.wx.ok, true);
 });
