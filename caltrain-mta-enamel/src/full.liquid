@@ -1,0 +1,260 @@
+<style>
+  .view--full .layout.me-layout {
+    width: 800px !important;
+    height: 480px !important;
+    min-height: 480px !important;
+    max-height: 480px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    overflow: hidden !important;
+  }
+  .me-root {
+    width: 800px;
+    height: 480px;
+    box-sizing: border-box;
+    padding: 22px 34px 18px 34px;
+    margin: 0;
+    background: #000000;
+    color: #FFFFFF;
+    font-family: "Inter Display", "Inter", sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .me-root * { box-sizing: border-box; }
+  .me-rule-top {
+    width: 100%;
+    height: 4px;
+    background: #FFFFFF;
+    flex-shrink: 0;
+  }
+  .me-header {
+    width: 100%;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 12px 0 16px 0;
+    flex-shrink: 0;
+  }
+  .me-station {
+    font-size: 44px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1;
+    color: #FFFFFF;
+  }
+  .me-meta {
+    font-family: "Inter", sans-serif;
+    font-size: 17px;
+    font-weight: 700;
+    color: #FFFFFF;
+    letter-spacing: 0.015em;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .me-sched-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #FFFF00;
+    flex-shrink: 0;
+  }
+  .me-cols {
+    width: 100%;
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    min-height: 0;
+  }
+  .me-col {
+    display: flex;
+    flex-direction: column;
+  }
+  .me-col--l {
+    padding-right: 24px;
+    border-right: 2px solid #FFFFFF;
+  }
+  .me-col--r {
+    padding-left: 24px;
+  }
+  .me-dir {
+    font-size: 20px;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: 0.01em;
+    padding-bottom: 8px;
+    border-bottom: 2px solid #FFFFFF;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .me-dir-arrow {
+    font-size: 20px;
+    font-weight: 800;
+    margin-right: 6px;
+  }
+  .me-dir-sub {
+    font-size: 16px;
+    font-weight: 700;
+    color: #FFFFFF;
+    letter-spacing: 0.015em;
+  }
+  .me-rows {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-evenly;
+  }
+  .me-row {
+    display: grid;
+    grid-template-columns: 44px 96px 1fr;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid #FFFFFF;
+  }
+  .me-row:last-child {
+    border-bottom: none;
+  }
+  .me-time {
+    font-size: 38px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+    color: #FFFFFF;
+  }
+  .me-info {
+    text-align: right;
+    line-height: 1.2;
+  }
+  .me-svc {
+    font-size: 17px;
+    font-weight: 700;
+    color: #FFFFFF;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .me-arr {
+    font-size: 16px;
+    font-weight: 700;
+    color: #FFFFFF;
+    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    margin-top: 2px;
+  }
+  .me-arr--warn {
+    color: #FFFF00;
+  }
+  .me-footer {
+    width: 100%;
+    border-top: 2px solid #FFFFFF;
+    padding-top: 10px;
+    margin-top: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 16px;
+    font-weight: 700;
+    color: #FFFFFF;
+    letter-spacing: 0.015em;
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+</style>
+
+<div class="layout me-layout">
+  <div class="me-root">
+    <div class="me-rule-top"></div>
+
+    <div class="me-header">
+      <span class="me-station">{{ station | default: "Sunnyvale" }}</span>
+      <span class="me-meta">
+        <span>Caltrain · {{ zone | default: "Zone 3" }} ·</span>
+        {% if source == "schedule" %}<span class="me-sched-dot"></span>{% endif %}
+        <span>{{ status_label | default: "Sched · 7:25 AM" }}</span>
+      </span>
+    </div>
+
+    <div class="me-cols">
+      <div class="me-col me-col--l">
+        <div class="me-dir">
+          <span><span class="me-dir-arrow">&#8593;</span>San Francisco</span>
+          <span class="me-dir-sub">Northbound</span>
+        </div>
+        <div class="me-rows">
+          {% for t in nb limit: 4 %}
+          <div class="me-row">
+            {% if t.type == "express" %}
+            <svg width="44" height="44" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="22,2 42,22 22,42 2,22" fill="#FF0000" stroke="#FFFFFF" stroke-width="2.5" />
+              <text x="22" y="29" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="21" font-weight="900" fill="#FFFFFF">5</text>
+            </svg>
+            {% elsif t.type == "limited" %}
+            <svg width="44" height="44" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="22" cy="22" r="18" fill="#FFFF00" />
+              <text x="22" y="29" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="21" font-weight="900" fill="#000000">4</text>
+            </svg>
+            {% else %}
+            <svg width="44" height="44" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="22" cy="22" r="18" fill="#FFFFFF" />
+              <text x="22" y="29" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="21" font-weight="900" fill="#000000">1</text>
+            </svg>
+            {% endif %}
+            <span class="me-time">{{ t.dep }}</span>
+            <div class="me-info">
+              <div class="me-svc">{{ t.svc_title }}</div>
+              <div class="me-arr{% if t.canceled or t.delay >= 3 %} me-arr--warn{% endif %}">{{ t.sub_enamel }}</div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="me-col me-col--r">
+        <div class="me-dir">
+          <span><span class="me-dir-arrow">&#8595;</span>San Jose</span>
+          <span class="me-dir-sub">Southbound</span>
+        </div>
+        <div class="me-rows">
+          {% for t in sb limit: 4 %}
+          <div class="me-row">
+            {% if t.type == "express" %}
+            <svg width="44" height="44" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="22,2 42,22 22,42 2,22" fill="#FF0000" stroke="#FFFFFF" stroke-width="2.5" />
+              <text x="22" y="29" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="21" font-weight="900" fill="#FFFFFF">5</text>
+            </svg>
+            {% elsif t.type == "limited" %}
+            <svg width="44" height="44" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="22" cy="22" r="18" fill="#FFFF00" />
+              <text x="22" y="29" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="21" font-weight="900" fill="#000000">4</text>
+            </svg>
+            {% else %}
+            <svg width="44" height="44" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="22" cy="22" r="18" fill="#FFFFFF" />
+              <text x="22" y="29" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="21" font-weight="900" fill="#000000">1</text>
+            </svg>
+            {% endif %}
+            <span class="me-time">{{ t.dep }}</span>
+            <div class="me-info">
+              <div class="me-svc">{{ t.svc_title }}</div>
+              <div class="me-arr{% if t.canceled or t.delay >= 3 %} me-arr--warn{% endif %}">{{ t.sub_enamel }}</div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="me-footer">
+      <span>5 Express · 4 Limited · 1 Local</span>
+      <span>{{ cadence_footer | default: "NB :12 :32 :42 :57 · SB :09 :28 :43 :58" }}</span>
+    </div>
+  </div>
+</div>

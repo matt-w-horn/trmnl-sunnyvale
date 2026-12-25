@@ -1,0 +1,251 @@
+<style>
+  .view--full .layout.mf-layout {
+    width: 800px !important;
+    height: 480px !important;
+    min-height: 480px !important;
+    max-height: 480px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    overflow: hidden !important;
+  }
+  .mf-root {
+    width: 800px;
+    height: 480px;
+    box-sizing: border-box;
+    padding: 24px 36px 24px 36px;
+    margin: 0;
+    background: #000000;
+    color: #FFFFFF;
+    font-family: "Inter Display", "Inter", sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .mf-root * { box-sizing: border-box; }
+  .mf-top {
+    width: 100%;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding-bottom: 12px;
+    border-bottom: 2px solid #FFFFFF;
+    flex-shrink: 0;
+  }
+  .mf-title {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+  .mf-asof {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.015em;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .mf-sched-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #FFFF00;
+    flex-shrink: 0;
+  }
+  .mf-cols {
+    width: 100%;
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    padding-top: 20px;
+    min-height: 0;
+  }
+  .mf-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .mf-col--l {
+    padding-right: 30px;
+    border-right: 2px solid #FFFFFF;
+  }
+  .mf-col--r {
+    padding-left: 30px;
+  }
+  .mf-hero {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 16px;
+  }
+  .mf-dir-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .mf-dir {
+    font-size: 22px;
+    font-weight: 800;
+  }
+  .mf-time {
+    font-size: 86px;
+    font-weight: 800;
+    line-height: 0.92;
+    letter-spacing: -0.04em;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 10px;
+  }
+  .mf-sub {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  .mf-sub--warn {
+    color: #FFFF00;
+  }
+  .mf-following {
+    border-top: 2px solid #FFFFFF;
+    padding-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .mf-item {
+    display: grid;
+    grid-template-columns: 74px 24px 1fr;
+    align-items: center;
+    gap: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .mf-item-t {
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1;
+  }
+  .mf-item-lbl {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .mf-item-lbl--warn {
+    color: #FFFF00;
+  }
+</style>
+
+{% assign nb0 = nb[0] %}
+{% assign sb0 = sb[0] %}
+
+<div class="layout mf-layout">
+  <div class="mf-root">
+    <div class="mf-top">
+      <span class="mf-title">{{ station | default: "Sunnyvale" }} · Caltrain</span>
+      <span class="mf-asof">
+        {% if source == "schedule" %}<span class="mf-sched-dot"></span>{% endif %}
+        <span>{{ status_label | default: "Sched · 7:25 AM" }}</span>
+      </span>
+    </div>
+
+    <div class="mf-cols">
+      <div class="mf-col mf-col--l">
+        <div class="mf-hero">
+          <div class="mf-dir-row">
+            <span class="mf-dir">&#8593; San Francisco</span>
+            {% if nb0.type == "express" %}
+            <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="19,2 36,19 19,36 2,19" fill="#FF0000" stroke="#FFFFFF" stroke-width="2.5" />
+              <text x="19" y="25" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="19" font-weight="900" fill="#FFFFFF">5</text>
+            </svg>
+            {% elsif nb0.type == "limited" %}
+            <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="19" cy="19" r="16" fill="#FFFF00" />
+              <text x="19" y="25" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="19" font-weight="900" fill="#000000">4</text>
+            </svg>
+            {% else %}
+            <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="19" cy="19" r="16" fill="#FFFFFF" />
+              <text x="19" y="25" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="19" font-weight="900" fill="#000000">1</text>
+            </svg>
+            {% endif %}
+          </div>
+          <div class="mf-time">{{ nb0.dep | default: "--:--" }}</div>
+          <div class="mf-sub{% if nb0.canceled or nb0.delay >= 3 %} mf-sub--warn{% endif %}">{% if nb0.canceled %}{{ nb0.svc_title }} · Canceled{% else %}{{ nb0.svc_title }} · {{ nb0.sub_rail }} to SF{% endif %}</div>
+        </div>
+
+        <div class="mf-following">
+          {% for t in nb offset: 1 limit: 3 %}
+          <div class="mf-item">
+            <span class="mf-item-t">{{ t.dep }}</span>
+            {% if t.type == "express" %}
+            <svg width="22" height="22" viewBox="0 0 22 22" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="11,2 20,11 11,20 2,11" fill="#FF0000" stroke="#FFFFFF" stroke-width="2" />
+            </svg>
+            {% elsif t.type == "limited" %}
+            <svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="10" cy="10" r="8" fill="#FFFF00" />
+            </svg>
+            {% else %}
+            <svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="10" cy="10" r="8" fill="#FFFFFF" />
+            </svg>
+            {% endif %}
+            <span class="mf-item-lbl{% if t.canceled or t.delay >= 3 %} mf-item-lbl--warn{% endif %}">{{ t.svc_title }} · {{ t.sub_rail }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="mf-col mf-col--r">
+        <div class="mf-hero">
+          <div class="mf-dir-row">
+            <span class="mf-dir">&#8595; San Jose</span>
+            {% if sb0.type == "express" %}
+            <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="19,2 36,19 19,36 2,19" fill="#FF0000" stroke="#FFFFFF" stroke-width="2.5" />
+              <text x="19" y="25" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="19" font-weight="900" fill="#FFFFFF">5</text>
+            </svg>
+            {% elsif sb0.type == "limited" %}
+            <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="19" cy="19" r="16" fill="#FFFF00" />
+              <text x="19" y="25" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="19" font-weight="900" fill="#000000">4</text>
+            </svg>
+            {% else %}
+            <svg width="38" height="38" viewBox="0 0 38 38" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="19" cy="19" r="16" fill="#FFFFFF" />
+              <text x="19" y="25" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="19" font-weight="900" fill="#000000">1</text>
+            </svg>
+            {% endif %}
+          </div>
+          <div class="mf-time">{{ sb0.dep | default: "--:--" }}</div>
+          <div class="mf-sub{% if sb0.canceled or sb0.delay >= 3 %} mf-sub--warn{% endif %}">{% if sb0.canceled %}{{ sb0.svc_title }} · Canceled{% elsif sb0.dest == "Tamien" or sb0.dest == "Gilroy" %}{{ sb0.svc_title }} · {{ sb0.dur }} · {{ sb0.dest }}{% else %}{{ sb0.svc_title }} · {{ sb0.sub_rail }} to SJ{% endif %}</div>
+        </div>
+
+        <div class="mf-following">
+          {% for t in sb offset: 1 limit: 3 %}
+          <div class="mf-item">
+            <span class="mf-item-t">{{ t.dep }}</span>
+            {% if t.type == "express" %}
+            <svg width="22" height="22" viewBox="0 0 22 22" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="11,2 20,11 11,20 2,11" fill="#FF0000" stroke="#FFFFFF" stroke-width="2" />
+            </svg>
+            {% elsif t.type == "limited" %}
+            <svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="10" cy="10" r="8" fill="#FFFF00" />
+            </svg>
+            {% else %}
+            <svg width="20" height="20" viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="10" cy="10" r="8" fill="#FFFFFF" />
+            </svg>
+            {% endif %}
+            <span class="mf-item-lbl{% if t.canceled or t.delay >= 3 %} mf-item-lbl--warn{% endif %}">{{ t.svc_title }} · {{ t.sub_rail }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

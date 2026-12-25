@@ -1,0 +1,6 @@
+name = "trmnl-sunnyvale-caltrain"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Set your 511 API key as an encrypted Wrangler secret (never commit it here):
+#   npx wrangler secret put API_511_KEY
