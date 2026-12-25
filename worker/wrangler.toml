@@ -2,5 +2,11 @@ name = "trmnl-sunnyvale-caltrain"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# Set your 511 API key as an encrypted Wrangler secret (never commit it here):
+# Post-departure TRMNL webhook cron (runs every 5m, only pushes right after Sunnyvale departures):
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Set secrets via Wrangler (never commit values here):
 #   npx wrangler secret put API_511_KEY
+#   npx wrangler secret put TRMNL_WEBHOOK_URL
+#   npx wrangler secret put REDIRECT_IMAGE_URL   # optional, only for /redirect plugin

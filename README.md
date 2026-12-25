@@ -57,51 +57,44 @@ Quiet black-face Braun desk outlook with tonight's reading, a minimal comfort/de
 
 ---
 
-## Live 511 Sync & Offline Timetable Fallback (`worker/`)
+## Live 511 Sync, Weather, Outage Alerts & Post-Departure Refresh
 
-The three Caltrain plugins (`caltrain-mta-enamel`, `caltrain-mta-rail`, `caltrain-minimal-focus`) read a unified JSON payload served by the zero-dependency Cloudflare Worker in [`worker/`](worker/):
+### 1. Zero-Server TRMNL Serverless (`caltrain-minimal-focus/src/transform.js`)
+The active `caltrain-minimal-focus` plugin runs directly inside TRMNL's Node v20 Serverless runtime (`strategy: polling`, blank `polling_url`, `refresh_interval: 10`, optional password field `api_key`):
+- **Live mode (`source: "live"`):** Fetches 511 SF Bay `StopMonitoring` (`70221` NB, `70222` SB), 511 `servicealerts` (`agency=CT`), and free Open-Meteo Sunnyvale weather in parallel.
+- **Caltrain outage & disruption alerts:** Filters out unrelated station elevator/accessibility alerts and raises a red white-rimmed **`SERVICE SUSPENDED`** / **`SERVICE ALERT`** header badge + yellow notice strip when Caltrain reports a corridor/Sunnyvale suspension, major disruption, or all-canceled trips.
+- **Offline schedule fallback (`source: "schedule"`):** On blank `api_key`, timeout, or 511 error, renders Sunnyvale's embedded 2026–2027 GTFS schedule (weekday, weekend, holidays, post-midnight) with a solid yellow **`OFFLINE · SCHED`** header badge.
 
-- **Live mode (`source: "live"`):** Fetches 511 SF Bay `StopMonitoring` for Sunnyvale (`70221` NB, `70222` SB) with a 4s timeout, strips UTF-8 BOM, handles delays (`>= 3m` highlighted in yellow) and cancellations, and tops up to 4 rows per direction from Caltrain's official GTFS timetable.
-- **Graceful fallback (`source: "schedule"`):** If `API_511_KEY` is unset or 511 fails, times out, or rate-limits, the Worker still returns `HTTP 200` using Sunnyvale's embedded 2026-2027 GTFS schedule (weekday, weekend, holidays, and post-midnight trains) and displays a yellow dot (`Sched · 7:25 AM`) so TRMNL never marks the plugin degraded.
+### 2. Optional Cloudflare Worker for Post-Departure Refresh (`worker/`)
+For post-departure refresh timing (~76 weekday / ~66 weekend refreshes/day vs 144/day at fixed 10m polling):
+- **Webhook Cron (`*/5 * * * *`):** Runs [`scheduled()`](worker/src/index.js) every 5m and POSTs `{ merge_variables }` to `TRMNL_WEBHOOK_URL` right after Sunnyvale departures (plus a pre-service morning wake), staying silent overnight.
+- **Redirect Plugin (`GET /redirect`):** Returns `{ image_url, filename, refresh_rate }` using `computeNextRefreshSeconds` (coalesces 5-minute peak NB/SB pairs + 60s post-departure buffer, 10m debounce floor, overnight sleep until 30m before the 4:57 AM first train) when `REDIRECT_IMAGE_URL` is configured.
 
 ```bash
-# Run syntax checks + all 14 unit, boundary, and failure-mode tests
-env -C /home/antigravity/trmnl-sunnyvale/worker npm run check
-env -C /home/antigravity/trmnl-sunnyvale/worker npm test
-
-# Optional: include the live 511 API integration test
-API_511_KEY="<your-511-token>" env -C /home/antigravity/trmnl-sunnyvale/worker npm test
-
-# Deploy to Cloudflare Workers (free tier) and store your token as an encrypted secret
-env -C /home/antigravity/trmnl-sunnyvale/worker npx wrangler login
-env -C /home/antigravity/trmnl-sunnyvale/worker npx wrangler secret put API_511_KEY
-env -C /home/antigravity/trmnl-sunnyvale/worker npx wrangler deploy
+# Deploy worker & set secrets
+env -C worker npx wrangler login
+env -C worker npx wrangler secret put API_511_KEY
+env -C worker npx wrangler secret put TRMNL_WEBHOOK_URL
+env -C worker npx wrangler deploy
 ```
-
-Then in your TRMNL Private Plugin settings (or `src/settings.yml`):
-- Set `strategy: polling`
-- Set `polling_url: 'https://trmnl-sunnyvale-caltrain.<your-subdomain>.workers.dev/caltrain'`
-- Test fallback anytime at `/caltrain?mode=schedule` and status at `/health`.
 
 ---
 
-## Local Workflow (`trmnlp` via Docker)
+## Quality Checks, Linting, Formatting & CI
+
+Root [`package.json`](package.json) runs [Biome](biome.json) (lint + format), `node --check`, all `worker/` unit/integration tests, and [`test/repo.test.js`](test/repo.test.js) (GTFS schedule parity across `transform.js` and `worker/`, Liquid tag balance, strict 4-ink BWRY hex enforcement, and `settings.yml` invariants). GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `npm run check` on Node 20 and 22 for every push and PR.
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
-
-# Live browser preview (pick TRMNL OG B/W/R/Y / color-4bwry)
-env -C /home/antigravity/trmnl-sunnyvale/caltrain-mta-enamel trmnlp serve
-
-# Render exact 800x480 4-ink PNGs into _build/
-env -C /home/antigravity/trmnl-sunnyvale/caltrain-mta-enamel trmnlp build --png --palette color-4bwry
-
-# Check TRMNL lint rules
-env -C /home/antigravity/trmnl-sunnyvale/caltrain-mta-enamel trmnlp lint
-
-# Push a chosen concept to your Developer Edition TRMNL account
-trmnlp login
-env -C /home/antigravity/trmnl-sunnyvale/caltrain-mta-enamel trmnlp push
+npm install
+npm run check                                   # lint + format check + syntax + all tests
+npm run format                                  # auto-format & auto-fix with Biome
+API_511_KEY="<your-511-token>" npm test         # include live 511 + Open-Meteo integration test
 ```
 
-Note: `trmnlp lint` reports recipe-marketplace advisories (`no_style_restyling_framework` for fixed `px` font sizes inside `<style>`, and `author_contact_method`). For private TRMNL OG (`800x480`) plugins these advisories are expected; before publishing publicly, refactor typography to Framework 3.4 responsive classes.
+## Local Preview Workflow (`trmnlp` via Docker)
+
+```bash
+env -C caltrain-minimal-focus trmnlp serve
+env -C caltrain-minimal-focus trmnlp build --png --palette color-4bwry
+```
+

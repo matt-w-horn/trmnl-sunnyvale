@@ -1,4 +1,4 @@
-import { buildBoardPayload } from "./caltrain.js";
+import { buildBoardPayload, shouldPushWebhook } from "./caltrain.js";
 import { SCHEDULE } from "./schedule.js";
 
 function jsonResponse(body, status = 200, maxAge = 60) {
@@ -24,6 +24,8 @@ export default {
         {
           ok: true,
           has_api_key: Boolean(env?.API_511_KEY),
+          has_webhook_url: Boolean(env?.TRMNL_WEBHOOK_URL),
+          has_redirect_image_url: Boolean(env?.REDIRECT_IMAGE_URL),
           feed_start: SCHEDULE.feed_start,
           feed_end: SCHEDULE.feed_end,
         },
@@ -35,22 +37,72 @@ export default {
     const forceFallback = url.searchParams.get("mode") === "schedule";
     const apiKey = env?.API_511_KEY || "";
 
+    let payload;
     try {
-      const payload = await buildBoardPayload({
+      payload = await buildBoardPayload({
         apiKey,
         now: new Date(),
         forceFallback,
         timeoutMs: 4000,
       });
-      return jsonResponse(payload, 200, 60);
     } catch {
-      // Safety net: always return HTTP 200 schedule data so TRMNL never marks the plugin degraded.
-      const fallback = await buildBoardPayload({
+      payload = await buildBoardPayload({
         apiKey: "",
         now: new Date(),
         forceFallback: true,
       });
-      return jsonResponse(fallback, 200, 60);
+    }
+
+    // TRMNL Redirect Plugin endpoint: returns dynamic post-departure sleep (`refresh_rate`).
+    if (url.pathname === "/redirect") {
+      if (!env?.REDIRECT_IMAGE_URL) {
+        return jsonResponse(
+          {
+            error: "REDIRECT_IMAGE_URL is not configured",
+            next_refresh_seconds: payload.next_refresh_seconds,
+          },
+          501,
+          0
+        );
+      }
+      const stamp = `${payload.source}-${payload.nb[0]?.train || "none"}-${payload.sb[0]?.train || "none"}-${payload.wx?.now || "wx"}`;
+      return jsonResponse(
+        {
+          image_url: env.REDIRECT_IMAGE_URL,
+          filename: `sunnyvale-${stamp.replace(/[^a-zA-Z0-9_-]/g, "")}`,
+          refresh_rate: payload.next_refresh_seconds,
+        },
+        200,
+        0
+      );
+    }
+
+    return jsonResponse(payload, 200, 60);
+  },
+
+  // Cloudflare Cron Trigger (`*/5 * * * *`): pushes TRMNL Webhook right after Sunnyvale departures.
+  async scheduled(event, env = {}, ctx = null) {
+    if (!env?.TRMNL_WEBHOOK_URL) return;
+    const now = event?.scheduledTime ? new Date(event.scheduledTime) : new Date();
+    if (!shouldPushWebhook(now, { windowMin: 5 })) return;
+
+    const push = async () => {
+      const payload = await buildBoardPayload({
+        apiKey: env?.API_511_KEY || "",
+        now,
+        timeoutMs: 4000,
+      });
+      await fetch(env.TRMNL_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ merge_variables: payload }),
+      });
+    };
+
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(push());
+    } else {
+      await push();
     }
   },
 };
