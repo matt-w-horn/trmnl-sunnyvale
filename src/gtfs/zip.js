@@ -3,8 +3,39 @@
 import { GtfsFeedConfig, ZipSpec } from "../config/constants.js";
 
 /**
- * @typedef {{ method: number, compSize: number, localOff: number }} ZipEntryHeader
+ * @typedef {{ method: number, compSize: number, uncompSize: number, localOff: number }} ZipEntryHeader
  */
+
+/**
+ * Streaming deflate-raw decompression with a strict output byte cap to prevent zip-bomb OOMs.
+ * @param {Uint8Array} compressed
+ * @param {number} maxBytes
+ * @returns {Promise<string>}
+ */
+export async function inflateRawWithLimit(compressed, maxBytes) {
+  const ds = new DecompressionStream("deflate-raw");
+  const reader = new Blob([new Uint8Array(compressed)]).stream().pipeThrough(ds).getReader();
+  const td = new TextDecoder();
+  /** @type {string[]} */
+  const chunks = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel("decompressed size limit exceeded");
+        throw new Error(`Decompressed stream exceeds ${maxBytes} byte safety limit`);
+      }
+      chunks.push(td.decode(value, { stream: true }));
+    }
+    chunks.push(td.decode());
+    return chunks.join("");
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 /**
  * Zero-dependency ZIP archive reader and RFC-4180 CSV parser using Node 20 Web Streams.
@@ -106,6 +137,7 @@ export class ZipArchive {
       }
       const method = this.#dv.getUint16(off + 10, true);
       const compSize = this.#dv.getUint32(off + 20, true);
+      const uncompSize = this.#dv.getUint32(off + 24, true);
       const nameLen = this.#dv.getUint16(off + 28, true);
       const extraLen = this.#dv.getUint16(off + 30, true);
       const commentLen = this.#dv.getUint16(off + 32, true);
@@ -113,7 +145,7 @@ export class ZipArchive {
       const name = td.decode(
         this.#buf.subarray(off + ZipSpec.CD_HEADER_BYTES, off + ZipSpec.CD_HEADER_BYTES + nameLen)
       );
-      if (wanted.has(name)) entries.set(name, { method, compSize, localOff });
+      if (wanted.has(name)) entries.set(name, { method, compSize, uncompSize, localOff });
       off += ZipSpec.CD_HEADER_BYTES + nameLen + extraLen + commentLen;
     }
     return entries;
@@ -125,6 +157,12 @@ export class ZipArchive {
    * @returns {Promise<string>}
    */
   async #extractEntry(name, entry) {
+    if (
+      entry.uncompSize > ZipSpec.MAX_UNCOMP_BYTES ||
+      (entry.method === ZipSpec.METHOD_STORED && entry.compSize > ZipSpec.MAX_UNCOMP_BYTES)
+    ) {
+      throw new Error(`GTFS zip entry ${name} exceeds decompressed size limit`);
+    }
     if (
       entry.localOff + ZipSpec.LOCAL_HEADER_BYTES > this.#buf.length ||
       this.#dv.getUint32(entry.localOff, true) !== ZipSpec.LOCAL_SIG
@@ -140,8 +178,7 @@ export class ZipArchive {
     const slice = this.#buf.subarray(dataStart, dataEnd);
     if (entry.method === ZipSpec.METHOD_STORED) return new TextDecoder().decode(slice);
     if (entry.method === ZipSpec.METHOD_DEFLATE) {
-      const ds = new DecompressionStream("deflate-raw");
-      return new Response(new Blob([new Uint8Array(slice)]).stream().pipeThrough(ds)).text();
+      return inflateRawWithLimit(slice, ZipSpec.MAX_UNCOMP_BYTES);
     }
     throw new Error(`Unsupported zip compression method ${entry.method} for ${name}`);
   }

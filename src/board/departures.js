@@ -304,6 +304,62 @@ export class BoardBuilder {
   }
 
   /**
+   * Constructs a complete DepartureRow (detail strings + vertical route track) for either
+   * a live 511 visit or a GTFS scheduled departure.
+   * @param {{ direction: DirectionValue, train: string, svc: { type: ServiceTypeValue, label: string, badge: string }, depMin: number, depMs: number, dur: number | null, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, minsAway: number, offsets: WaypointOffsets | undefined }} p
+   * @returns {DepartureRow}
+   */
+  #makeRow(p) {
+    const tp = this.#clock.timeParts(p.depMin, this.#use24h);
+    const arrTp = p.dur != null ? this.#clock.timeParts(p.depMin + p.dur, this.#use24h) : null;
+    const arrDest = BoardBuilder.#arrivalDestTag(p.direction, p.dest);
+    const details = this.#buildDetailStrings({
+      direction: p.direction,
+      svc: p.svc,
+      train: p.train,
+      dur: p.dur,
+      dest: p.dest,
+      arrShort: arrTp ? arrTp.short : "",
+      arrFull: arrTp ? arrTp.full : "",
+      delay: p.delay,
+      canceled: p.canceled,
+    });
+    const trackStops = this.#buildTrackStops({
+      direction: p.direction,
+      depMin: p.depMin,
+      dur: p.dur,
+      dest: p.dest,
+      arrFull: arrTp ? arrTp.full : "",
+      offsets: p.offsets,
+      canceled: p.canceled,
+    });
+    return {
+      train: p.train || p.svc.badge,
+      type: p.svc.type,
+      label: p.svc.label,
+      badge: p.svc.badge,
+      svc_title: p.train ? `${p.svc.label} ${p.train}` : p.svc.label,
+      dep: tp.hm,
+      mer: tp.mer,
+      dep_short: tp.short,
+      dur: p.dur != null ? `${p.dur}m` : "",
+      arr: arrTp ? arrTp.hm : "",
+      arr_short: arrTp ? arrTp.short : "",
+      arr_full: arrTp ? arrTp.full : "",
+      arr_dest: arrDest,
+      arr_epoch_ms: p.dur != null ? p.depMs + p.dur * TimeConst.MS_PER_MIN : null,
+      dest: p.dest,
+      delay: p.delay,
+      canceled: p.canceled,
+      live: p.live,
+      mins_away: p.minsAway,
+      epoch_ms: p.depMs,
+      ...details,
+      track_stops: trackStops,
+    };
+  }
+
+  /**
    * @param {string} rawText
    * @param {DirectionValue} direction
    * @param {number} nowMs
@@ -335,9 +391,10 @@ export class BoardBuilder {
       const mc = mvj?.MonitoredCall;
       if (!mvj || !mc) continue;
 
-      const train = String(
+      const rawTrain = String(
         mvj?.FramedVehicleJourneyRef?.DatedVehicleJourneyRef || mvj?.VehicleRef || ""
       ).trim();
+      const train = rawTrain.replace(/[^A-Za-z0-9/-]/g, "").slice(0, 12);
       const aimedIso = mc.AimedDepartureTime || mc.AimedArrivalTime;
       const expectedIso = mc.ExpectedDepartureTime || mc.ExpectedArrivalTime || aimedIso;
       if (!expectedIso) continue;
@@ -361,62 +418,30 @@ export class BoardBuilder {
       const svc = BoardBuilder.classifyService(mvj.LineRef || mvj.PublishedLineName, train);
       const meta = this.#trainMeta.get(`${direction}:${train}`);
       const depParts = this.#clock.getParts(new Date(depMs));
-      const tp = this.#clock.timeParts(depParts.minOfDay, this.#use24h);
       const dur = meta
         ? meta.dur
         : this.#isDefaultStation
           ? BoardLimits.FALLBACK_DURATION_MIN[direction][svc.type]
           : null;
-      const arrMin = dur != null ? depParts.minOfDay + dur : null;
-      const arrTp = arrMin != null ? this.#clock.timeParts(arrMin, this.#use24h) : null;
       const dest = BoardBuilder.#parseDestTag(mvj.DestinationName, direction, meta?.dest);
-      const arrDest = BoardBuilder.#arrivalDestTag(direction, dest);
       const minsAway = Math.max(0, Math.round((depMs - nowMs) / TimeConst.MS_PER_MIN));
-      const details = this.#buildDetailStrings({
-        direction,
-        svc,
-        train,
-        dur,
-        dest,
-        arrShort: arrTp ? arrTp.short : "",
-        arrFull: arrTp ? arrTp.full : "",
-        delay,
-        canceled,
-      });
-      const trackStops = this.#buildTrackStops({
-        direction,
-        depMin: depParts.minOfDay,
-        dur,
-        dest,
-        arrFull: arrTp ? arrTp.full : "",
-        offsets: meta?.offsets,
-        canceled,
-      });
 
-      rows.push({
-        train: train || svc.badge,
-        type: svc.type,
-        label: svc.label,
-        badge: svc.badge,
-        svc_title: train ? `${svc.label} ${train}` : svc.label,
-        dep: tp.hm,
-        mer: tp.mer,
-        dep_short: tp.short,
-        dur: dur != null ? `${dur}m` : "",
-        arr: arrTp ? arrTp.hm : "",
-        arr_short: arrTp ? arrTp.short : "",
-        arr_full: arrTp ? arrTp.full : "",
-        arr_dest: arrDest,
-        arr_epoch_ms: dur != null ? depMs + dur * TimeConst.MS_PER_MIN : null,
-        dest,
-        delay,
-        canceled,
-        live: true,
-        mins_away: minsAway,
-        epoch_ms: depMs,
-        ...details,
-        track_stops: trackStops,
-      });
+      rows.push(
+        this.#makeRow({
+          direction,
+          train,
+          svc,
+          depMin: depParts.minOfDay,
+          depMs,
+          dur,
+          dest,
+          delay,
+          canceled,
+          live: true,
+          minsAway,
+          offsets: meta?.offsets,
+        })
+      );
     }
 
     rows.sort((a, b) => a.epoch_ms - b.epoch_ms);
@@ -456,57 +481,22 @@ export class BoardBuilder {
         if (dayOffset === -1 && depMin < TimeConst.MIN_PER_DAY) continue;
         if (dayOffset <= 0 && excludeTrains.has(train)) continue;
 
-        const svc = BoardBuilder.#classifyCode(code);
-        const tp = this.#clock.timeParts(depMin, this.#use24h);
-        const arrMin = depMin + dur;
-        const arrTp = this.#clock.timeParts(arrMin, this.#use24h);
-        const arrDest = BoardBuilder.#arrivalDestTag(direction, dest);
-        const depEpochMs = nowMinuteMs + deltaMin * TimeConst.MS_PER_MIN;
-        const details = this.#buildDetailStrings({
-          direction,
-          svc,
-          train,
-          dur,
-          dest,
-          arrShort: arrTp.short,
-          arrFull: arrTp.full,
-          delay: 0,
-          canceled: false,
-        });
-        const trackStops = this.#buildTrackStops({
-          direction,
-          depMin,
-          dur,
-          dest,
-          arrFull: arrTp.full,
-          offsets,
-          canceled: false,
-        });
-
-        candidates.push({
-          train,
-          type: svc.type,
-          label: svc.label,
-          badge: svc.badge,
-          svc_title: `${svc.label} ${train}`,
-          dep: tp.hm,
-          mer: tp.mer,
-          dep_short: tp.short,
-          dur: `${dur}m`,
-          arr: arrTp.hm,
-          arr_short: arrTp.short,
-          arr_full: arrTp.full,
-          arr_dest: arrDest,
-          arr_epoch_ms: depEpochMs + dur * TimeConst.MS_PER_MIN,
-          dest,
-          delay: 0,
-          canceled: false,
-          live: false,
-          mins_away: deltaMin,
-          epoch_ms: depEpochMs,
-          ...details,
-          track_stops: trackStops,
-        });
+        candidates.push(
+          this.#makeRow({
+            direction,
+            train,
+            svc: BoardBuilder.#classifyCode(code),
+            depMin,
+            depMs: nowMinuteMs + deltaMin * TimeConst.MS_PER_MIN,
+            dur,
+            dest,
+            delay: 0,
+            canceled: false,
+            live: false,
+            minsAway: deltaMin,
+            offsets,
+          })
+        );
       }
     }
 
@@ -552,8 +542,6 @@ export class BoardBuilder {
           deltaTag = m ? ` (+${h}h ${m}m)` : ` (+${h} hr)`;
         }
         missLine = `If missed: ${hero.arr_dest} ${next.arr_full}${deltaTag}`;
-      } else if (hero.arr_dest !== next.arr_dest) {
-        missLine = `Next: ${DestinationName[next.arr_dest]} ${next.arr_full}`;
       } else {
         missLine = `Next: ${DestinationName[next.arr_dest]} ${next.arr_full}`;
       }
@@ -592,41 +580,21 @@ export class BoardBuilder {
 
   /** @param {DepartureRow[]} list */
   static cleanMinimalRows(list) {
-    return list.map(
-      (
-        {
-          train,
-          type,
-          dep,
-          mer,
-          dep_short,
-          delay,
-          canceled,
-          live,
-          hero_sub,
-          follow_lbl,
-          arr_line,
-          follow_arr,
-          miss_line,
-          track_stops,
-        },
-        idx
-      ) => ({
-        train,
-        type,
-        dep,
-        mer,
-        dep_short,
-        delay,
-        canceled,
-        live,
-        hero_sub,
-        follow_lbl,
-        arr_line,
-        follow_arr,
-        miss_line,
-        ...(idx === 0 ? { track_stops } : {}),
-      })
-    );
+    return list.map((r, idx) => ({
+      train: r.train,
+      type: r.type,
+      dep: r.dep,
+      mer: r.mer,
+      dep_short: r.dep_short,
+      delay: r.delay,
+      canceled: r.canceled,
+      live: r.live,
+      hero_sub: r.hero_sub,
+      follow_lbl: r.follow_lbl,
+      arr_line: r.arr_line,
+      follow_arr: r.follow_arr,
+      miss_line: r.miss_line,
+      ...(idx === 0 ? { track_stops: r.track_stops } : {}),
+    }));
   }
 }

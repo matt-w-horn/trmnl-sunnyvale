@@ -6,6 +6,8 @@ import {
   SOUTH_OF_SJ_STATIONS,
   SparklineSpec,
   StationKey,
+  WEEKDAY_ONLY_STATIONS,
+  WEEKEND_ONLY_STATIONS,
   WaypointOption,
 } from "./constants.js";
 
@@ -18,59 +20,76 @@ export const DEFAULT_STATION_ID = StationKey.SUNNYVALE;
  * @typedef {{ nb: ResolvedStation[], sb: ResolvedStation[], sbTracked: ResolvedStation[], signature: string }} ResolvedWaypoints
  */
 
-// biome-ignore format: compact station catalog
+const STATION_CSV =
+  "san_francisco|San Francisco|1|7001|37.7764|-122.395;" +
+  "22nd_street|22nd Street|1|7002|37.7576|-122.3919;" +
+  "bayshore|Bayshore|1|7003|37.7095|-122.4016;" +
+  "south_sf|South San Francisco|1|7004|37.6559|-122.405;" +
+  "san_bruno|San Bruno|1|7005|37.6305|-122.4116;" +
+  "millbrae|Millbrae|2|7006|37.5999|-122.3866;" +
+  "broadway|Broadway|2|7007|37.5876|-122.3627;" +
+  "burlingame|Burlingame|2|7008|37.5802|-122.3449;" +
+  "san_mateo|San Mateo|2|7009|37.5681|-122.3239;" +
+  "hayward_park|Hayward Park|2|7010|37.5529|-122.3093;" +
+  "hillsdale|Hillsdale|2|7011|37.5426|-122.3015;" +
+  "belmont|Belmont|2|7012|37.5209|-122.2757;" +
+  "san_carlos|San Carlos|2|7013|37.508|-122.2601;" +
+  "redwood_city|Redwood City|2|7014|37.4862|-122.2319;" +
+  "menlo_park|Menlo Park|3|7016|37.4549|-122.1823;" +
+  "palo_alto|Palo Alto|3|7017|37.4435|-122.1646;" +
+  "california_ave|California Avenue|3|7019|37.4294|-122.1419;" +
+  "san_antonio|San Antonio|3|7020|37.4073|-122.107;" +
+  "mountain_view|Mountain View|3|7021|37.3945|-122.076;" +
+  "sunnyvale|Sunnyvale|3|7022|37.3789|-122.0314;" +
+  "lawrence|Lawrence|4|7023|37.3706|-121.9971;" +
+  "santa_clara|Santa Clara|4|7024|37.3532|-121.9361;" +
+  "college_park|College Park|4|7025|37.3424|-121.9146;" +
+  "sj_diridon|San Jose Diridon|4|7026|37.3292|-121.903;" +
+  "tamien|Tamien|4|7027|37.3117|-121.8837;" +
+  "capitol|Capitol|5|7028|37.2841|-121.842;" +
+  "blossom_hill|Blossom Hill|5|7029|37.2524|-121.7976;" +
+  "morgan_hill|Morgan Hill|6|7030|37.1294|-121.6502;" +
+  "san_martin|San Martin|6|7031|37.0852|-121.61;" +
+  "gilroy|Gilroy|6|7032|37.0035|-121.5661";
+
+const F = Object.freeze;
+
 /** @type {Readonly<Record<string, StationInfo>>} */
-export const CALTRAIN_STATIONS = Object.freeze({
-  san_francisco: Object.freeze({ name: "San Francisco", zone: "Zone 1", nb: "70011", sb: "70012", lat: 37.7764, lon: -122.395 }),
-  "22nd_street": Object.freeze({ name: "22nd Street", zone: "Zone 1", nb: "70021", sb: "70022", lat: 37.7576, lon: -122.3919 }),
-  bayshore: Object.freeze({ name: "Bayshore", zone: "Zone 1", nb: "70031", sb: "70032", lat: 37.7095, lon: -122.4016 }),
-  south_sf: Object.freeze({ name: "South San Francisco", zone: "Zone 1", nb: "70041", sb: "70042", lat: 37.6559, lon: -122.405 }),
-  san_bruno: Object.freeze({ name: "San Bruno", zone: "Zone 1", nb: "70051", sb: "70052", lat: 37.6305, lon: -122.4116 }),
-  millbrae: Object.freeze({ name: "Millbrae", zone: "Zone 2", nb: "70061", sb: "70062", lat: 37.5999, lon: -122.3866 }),
-  broadway: Object.freeze({ name: "Broadway", zone: "Zone 2", nb: "70071", sb: "70072", lat: 37.5876, lon: -122.3627 }),
-  burlingame: Object.freeze({ name: "Burlingame", zone: "Zone 2", nb: "70081", sb: "70082", lat: 37.5802, lon: -122.3449 }),
-  san_mateo: Object.freeze({ name: "San Mateo", zone: "Zone 2", nb: "70091", sb: "70092", lat: 37.5681, lon: -122.3239 }),
-  hayward_park: Object.freeze({ name: "Hayward Park", zone: "Zone 2", nb: "70101", sb: "70102", lat: 37.5529, lon: -122.3093 }),
-  hillsdale: Object.freeze({ name: "Hillsdale", zone: "Zone 2", nb: "70111", sb: "70112", lat: 37.5426, lon: -122.3015 }),
-  belmont: Object.freeze({ name: "Belmont", zone: "Zone 2", nb: "70121", sb: "70122", lat: 37.5209, lon: -122.2757 }),
-  san_carlos: Object.freeze({ name: "San Carlos", zone: "Zone 2", nb: "70131", sb: "70132", lat: 37.508, lon: -122.2601 }),
-  redwood_city: Object.freeze({ name: "Redwood City", zone: "Zone 2", nb: "70141", sb: "70142", lat: 37.4862, lon: -122.2319 }),
-  menlo_park: Object.freeze({ name: "Menlo Park", zone: "Zone 3", nb: "70161", sb: "70162", lat: 37.4549, lon: -122.1823 }),
-  palo_alto: Object.freeze({ name: "Palo Alto", zone: "Zone 3", nb: "70171", sb: "70172", lat: 37.4435, lon: -122.1646 }),
-  california_ave: Object.freeze({ name: "California Avenue", zone: "Zone 3", nb: "70191", sb: "70192", lat: 37.4294, lon: -122.1419 }),
-  san_antonio: Object.freeze({ name: "San Antonio", zone: "Zone 3", nb: "70201", sb: "70202", lat: 37.4073, lon: -122.107 }),
-  mountain_view: Object.freeze({ name: "Mountain View", zone: "Zone 3", nb: "70211", sb: "70212", lat: 37.3945, lon: -122.076 }),
-  sunnyvale: Object.freeze({ name: "Sunnyvale", zone: "Zone 3", nb: "70221", sb: "70222", lat: 37.3789, lon: -122.0314 }),
-  lawrence: Object.freeze({ name: "Lawrence", zone: "Zone 4", nb: "70231", sb: "70232", lat: 37.3706, lon: -121.9971 }),
-  santa_clara: Object.freeze({ name: "Santa Clara", zone: "Zone 4", nb: "70241", sb: "70242", lat: 37.3532, lon: -121.9361 }),
-  college_park: Object.freeze({ name: "College Park", zone: "Zone 4", nb: "70251", sb: "70252", lat: 37.3424, lon: -121.9146 }),
-  sj_diridon: Object.freeze({ name: "San Jose Diridon", zone: "Zone 4", nb: "70261", sb: "70262", lat: 37.3292, lon: -121.903 }),
-  tamien: Object.freeze({ name: "Tamien", zone: "Zone 4", nb: "70271", sb: "70272", lat: 37.3117, lon: -121.8837 }),
-  capitol: Object.freeze({ name: "Capitol", zone: "Zone 5", nb: "70281", sb: "70282", lat: 37.2841, lon: -121.842 }),
-  blossom_hill: Object.freeze({ name: "Blossom Hill", zone: "Zone 5", nb: "70291", sb: "70292", lat: 37.2524, lon: -121.7976 }),
-  morgan_hill: Object.freeze({ name: "Morgan Hill", zone: "Zone 6", nb: "70301", sb: "70302", lat: 37.1294, lon: -121.6502 }),
-  san_martin: Object.freeze({ name: "San Martin", zone: "Zone 6", nb: "70311", sb: "70312", lat: 37.0852, lon: -121.61 }),
-  gilroy: Object.freeze({ name: "Gilroy", zone: "Zone 6", nb: "70321", sb: "70322", lat: 37.0035, lon: -121.5661 }),
-});
+export const CALTRAIN_STATIONS = F(
+  Object.fromEntries(
+    STATION_CSV.split(";").map((line) => {
+      const [id, name, z, base, lat, lon] = line.split("|");
+      return [
+        id,
+        F({
+          name,
+          zone: `Zone ${z}`,
+          nb: `${base}1`,
+          sb: `${base}2`,
+          lat: Number(lat),
+          lon: Number(lon),
+        }),
+      ];
+    })
+  )
+);
 
 /** Ordered North -> South station keys along the Caltrain corridor. */
-export const STATION_ORDER = Object.freeze(Object.keys(CALTRAIN_STATIONS));
+export const STATION_ORDER = F(Object.keys(CALTRAIN_STATIONS));
 
 /** @type {Readonly<Record<string, number>>} */
-export const STATION_INDEX = Object.freeze(
-  Object.fromEntries(STATION_ORDER.map((id, idx) => [id, idx]))
-);
+export const STATION_INDEX = F(Object.fromEntries(STATION_ORDER.map((id, idx) => [id, idx])));
 
 /** Compact display names for the 12px route track where full names are verbose. */
 /** @type {Readonly<Record<string, string>>} */
-const TRACK_DISPLAY_NAMES = Object.freeze({
+const TRACK_DISPLAY_NAMES = F({
   sj_diridon: "San Jose",
   south_sf: "South SF",
   california_ave: "California Ave",
 });
 
 /** Default corridor hubs used when a station's waypoint fields are left on Auto. */
-const DEFAULT_NB_HUBS = Object.freeze([
+const DEFAULT_NB_HUBS = F([
   "mountain_view",
   "palo_alto",
   "san_mateo",
@@ -78,7 +97,7 @@ const DEFAULT_NB_HUBS = Object.freeze([
   "hillsdale",
   "millbrae",
 ]);
-const DEFAULT_SB_HUBS = Object.freeze([
+const DEFAULT_SB_HUBS = F([
   "lawrence",
   "santa_clara",
   "mountain_view",
@@ -115,6 +134,8 @@ export function resolveStation(stationId) {
 /**
  * Resolves up to 3 user-configured (or auto-default) intermediate waypoints per direction,
  * sorted strictly in train travel order and validated against corridor geography.
+ * Each slot (1..3) is evaluated independently so changing or hiding one slot never wipes
+ * the remaining Auto slots.
  * Also includes `sj_diridon` in `sbTracked` whenever the origin station is north of San Jose
  * so Tamien/Gilroy trains can automatically show San Jose before their terminus.
  *
@@ -140,6 +161,18 @@ export function resolveWaypoints(stationId, config = {}) {
       return dir === "nb" ? idx < originIdx && idx > sfIdx : idx > originIdx && idx < gilroyIdx;
     };
 
+    const defaults =
+      origin.id === StationKey.SUNNYVALE
+        ? dir === "nb"
+          ? ["mountain_view", "palo_alto", "san_mateo"]
+          : ["lawrence", "santa_clara"]
+        : (dir === "nb" ? DEFAULT_NB_HUBS : DEFAULT_SB_HUBS)
+            .filter(
+              (id) =>
+                isValid(id) && (dir === "nb" || STATION_INDEX[id] < sjIdx || originIdx >= sjIdx)
+            )
+            .slice(0, dir === "nb" ? SparklineSpec.MAX_WAYPOINTS : 2);
+
     const norm = Array.isArray(rawSlots)
       ? rawSlots.map((v) =>
           String(v || "")
@@ -147,26 +180,23 @@ export function resolveWaypoints(stationId, config = {}) {
             .toLowerCase()
         )
       : [];
-    const hasExplicit = norm.some((v) => v !== "" && v !== WaypointOption.AUTO);
 
     /** @type {string[]} */
     let ids = [];
-    if (hasExplicit) {
-      for (const v of norm) {
-        if (!v || v === WaypointOption.NONE || v === WaypointOption.AUTO) continue;
+    if (norm.length === 0) {
+      ids = defaults.slice();
+    } else {
+      const slotCount = Math.max(norm.length, defaults.length);
+      for (let i = 0; i < slotCount && ids.length < SparklineSpec.MAX_WAYPOINTS; i++) {
+        const v = norm[i] || "";
+        if (v === WaypointOption.NONE) continue;
+        if (v === "" || v === WaypointOption.AUTO) {
+          const def = defaults[i];
+          if (def && isValid(def) && !ids.includes(def)) ids.push(def);
+          continue;
+        }
         if (isValid(v) && !ids.includes(v)) ids.push(v);
       }
-    } else if (origin.id === StationKey.SUNNYVALE) {
-      ids =
-        dir === "nb" ? ["mountain_view", "palo_alto", "san_mateo"] : ["lawrence", "santa_clara"];
-    } else {
-      const hubs = dir === "nb" ? DEFAULT_NB_HUBS : DEFAULT_SB_HUBS;
-      const limit = dir === "nb" ? SparklineSpec.MAX_WAYPOINTS : 2;
-      ids = hubs
-        .filter(
-          (id) => isValid(id) && (dir === "nb" || STATION_INDEX[id] < sjIdx || originIdx >= sjIdx)
-        )
-        .slice(0, limit);
     }
 
     ids.sort((a, b) =>
@@ -191,40 +221,54 @@ export function resolveWaypoints(stationId, config = {}) {
 
 /**
  * @param {string} stationId
+ * @param {boolean} [isWeekend]
  * @returns {{ nb_dir_label: string, sb_dir_label: string, nb_empty_label: string, sb_empty_label: string }}
  */
-export function directionLabelsForStation(stationId) {
+export function directionLabelsForStation(stationId, isWeekend = false) {
   const id = resolveStation(stationId).id;
+  const serviceEmpty =
+    isWeekend && WEEKDAY_ONLY_STATIONS.has(id)
+      ? EmptyLabel.WEEKDAYS_ONLY
+      : !isWeekend && WEEKEND_ONLY_STATIONS.has(id)
+        ? EmptyLabel.WEEKENDS_ONLY
+        : EmptyLabel.NO_DEPARTURES;
   return {
     nb_dir_label: DirectionLabel.NB_SF,
     sb_dir_label: SOUTH_OF_SJ_STATIONS.has(id) ? DirectionLabel.SB_GILROY : DirectionLabel.SB_SJ,
-    nb_empty_label:
-      id === StationKey.SAN_FRANCISCO ? EmptyLabel.TERMINUS : EmptyLabel.NO_DEPARTURES,
-    sb_empty_label: id === StationKey.GILROY ? EmptyLabel.TERMINUS : EmptyLabel.NO_DEPARTURES,
+    nb_empty_label: id === StationKey.SAN_FRANCISCO ? EmptyLabel.TERMINUS : serviceEmpty,
+    sb_empty_label: id === StationKey.GILROY ? EmptyLabel.TERMINUS : serviceEmpty,
   };
 }
 
 /**
- * @param {string | undefined | null} raw
+ * @param {unknown} raw
  * @param {ResolvedStation} [station]
  * @returns {WeatherLocation}
  */
 export function parseWeatherLocation(raw, station) {
-  const s = String(raw || "").trim();
-  const m = s.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-  if (m) {
-    const lat = Number(m[1]);
-    const lon = Number(m[2]);
-    if (
-      Number.isFinite(lat) &&
-      lat >= -90 &&
-      lat <= 90 &&
-      Number.isFinite(lon) &&
-      lon >= -180 &&
-      lon <= 180
-    ) {
-      return { lat, lon, custom: true, fallbackLabel: `${lat.toFixed(2)}, ${lon.toFixed(2)}` };
+  let lat = Number.NaN;
+  let lon = Number.NaN;
+  if (raw && typeof raw === "object") {
+    const obj = /** @type {Record<string, unknown>} */ (raw);
+    lat = Number(obj.lat ?? obj.latitude);
+    lon = Number(obj.lon ?? obj.lng ?? obj.longitude);
+  } else {
+    const s = String(raw || "").trim();
+    const m = s.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    if (m) {
+      lat = Number(m[1]);
+      lon = Number(m[2]);
     }
+  }
+  if (
+    Number.isFinite(lat) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    Number.isFinite(lon) &&
+    lon >= -180 &&
+    lon <= 180
+  ) {
+    return { lat, lon, custom: true, fallbackLabel: `${lat.toFixed(2)}, ${lon.toFixed(2)}` };
   }
   const st = station || resolveStation(DEFAULT_STATION_ID);
   return { lat: st.lat, lon: st.lon, custom: false, fallbackLabel: `${st.name}, CA` };

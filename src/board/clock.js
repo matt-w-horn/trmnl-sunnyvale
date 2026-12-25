@@ -101,6 +101,25 @@ export class ClockFormatter {
   }
 
   /**
+   * Formats a local ISO date string ("YYYY-MM-DD" or "YYYY-MM-DDTHH:MM") as "Fri Dec 25"
+   * using calendar math independent of the Pacific clock (for custom weather timezones).
+   * @param {string | undefined} isoLocal
+   * @returns {string}
+   */
+  formatDateFromIso(isoLocal) {
+    const m = String(isoLocal || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return "";
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return "";
+    const wdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const wd = wdays[new Date(Date.UTC(y, mo - 1, d, 12, 0, 0)).getUTCDay()];
+    const mon = MONTH_SHORT[mo - 1];
+    return `${wd} ${mon} ${d}`;
+  }
+
+  /**
    * @param {number} hour24
    * @param {boolean} [use24h]
    * @returns {string}
@@ -119,6 +138,14 @@ export class ClockFormatter {
    */
   isCaltrainHoliday(month, day, weekday) {
     if (FIXED_HOLIDAYS.some(([m, d]) => month === m && day === d)) return true;
+    // Observed weekday holidays when a fixed holiday falls on Saturday (observed Fri) or Sunday (observed Mon)
+    if (weekday === "Fri") {
+      if (month === 12 && day === 31) return true; // Jan 1 on Saturday
+      if (FIXED_HOLIDAYS.some(([m, d]) => month === m && day + 1 === d)) return true;
+    }
+    if (weekday === "Mon") {
+      if (FIXED_HOLIDAYS.some(([m, d]) => month === m && day - 1 === d)) return true;
+    }
     return FLOATING_HOLIDAYS.some(
       ([m, wd, minD, maxD]) => month === m && weekday === wd && day >= minD && day <= maxD
     );

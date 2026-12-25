@@ -1,7 +1,83 @@
-<div class="layout layout--col layout--center">
-  <span class="title title--large">Half horizontal</span>
-</div>
+{% assign is_light = false %}
+{% if theme == "light" %}{% assign is_light = true %}{% endif %}
+{% if is_light %}{% assign fg = "#000000" %}{% else %}{% assign fg = "#FFFFFF" %}{% endif %}
+{% assign nb0 = nb[0] %}
+{% assign sb0 = sb[0] %}
 
-<div class="title_bar">
-  <span class="title">My Plugin</span>
+<div class="layout mf-mash-layout">
+  <div class="mf-mash{% if is_light %} mf-mash--light{% endif %}">
+    {% render "ctmf_defs" %}
+    {% if alert.active %}
+    <div class="mf-mash-alert" data-clamp="1">{{ alert.badge | default: "ALERT" | escape }}: {{ alert.text | escape }}</div>
+    {% endif %}
+    <div class="mf-hh-grid">
+      <!-- Weather Shelf Cell -->
+      <div class="mf-hh-col">
+        <div class="mf-hh-hdr">
+          <span>{{ wx.date_label | default: "Weather" | escape }}</span>
+          {% render "ctmf_wx_icon", icon: wx.icon, fg: fg, is_light: is_light, size: 24 %}
+        </div>
+        <div class="mf-hh-hero">
+          <span class="mf-hh-big">{{ wx.now | default: "--°" | escape }}</span>
+        </div>
+        <div class="mf-hh-sub">H <span class="mf-yel">{{ wx.high | default: "--°" | escape }}</span> · L {{ wx.low | default: "--°" | escape }}</div>
+        <div class="mf-hh-sub">{{ wx.cond | default: "Offline" | escape }} · Rain {{ wx.rain_peak_label | default: "0%" | escape }}</div>
+      </div>
+
+      <div class="mf-hh-vdiv"></div>
+
+      <!-- Northbound Shelf Cell -->
+      <div class="mf-hh-col">
+        <div class="mf-hh-hdr">
+          <span>↑ {{ nb_dir_label | default: "San Francisco" | remove: "↑ " | escape }}</span>
+          {% if nb0 %}{% render "ctmf_badge", type: nb0.type, fg: fg, size: 26 %}{% endif %}
+        </div>
+        <div class="mf-hh-hero">
+          <span class="mf-hh-big">{{ nb0.dep | default: "--:--" | escape }}</span>
+          {% if nb0.mer != blank %}<span class="mf-hh-mer">{{ nb0.mer | escape }}</span>{% endif %}
+        </div>
+        {% assign nb0_warn = false %}
+        {% if nb0 %}{% if nb0.canceled %}{% assign nb0_warn = true %}{% elsif nb0.delay and nb0.delay >= 3 %}{% assign nb0_warn = true %}{% endif %}{% endif %}
+        <div class="mf-hh-sub{% if nb0_warn %} mf-yel{% endif %}">{% if nb0 %}{{ nb0.hero_sub | escape }}{% else %}{{ nb_empty_label | default: "No departures" | escape }}{% endif %}</div>
+        <div class="mf-hh-next">
+          {% for t in nb offset: 1 limit: 2 %}
+          <span class="mf-hh-chip">
+            {% render "ctmf_mini_badge", type: t.type, fg: fg %}
+            <span>{{ t.dep_short | escape }}</span>
+          </span>
+          {% else %}
+          <span>{{ nb0.miss_line | default: "—" | escape }}</span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="mf-hh-vdiv"></div>
+
+      <!-- Southbound Shelf Cell -->
+      <div class="mf-hh-col">
+        <div class="mf-hh-hdr">
+          <span>↓ {{ sb_dir_label | default: "San Jose" | remove: "↓ " | escape }}</span>
+          {% if sb0 %}{% render "ctmf_badge", type: sb0.type, fg: fg, size: 26 %}{% endif %}
+        </div>
+        <div class="mf-hh-hero">
+          <span class="mf-hh-big">{{ sb0.dep | default: "--:--" | escape }}</span>
+          {% if sb0.mer != blank %}<span class="mf-hh-mer">{{ sb0.mer | escape }}</span>{% endif %}
+        </div>
+        {% assign sb0_warn = false %}
+        {% if sb0 %}{% if sb0.canceled %}{% assign sb0_warn = true %}{% elsif sb0.delay and sb0.delay >= 3 %}{% assign sb0_warn = true %}{% endif %}{% endif %}
+        <div class="mf-hh-sub{% if sb0_warn %} mf-yel{% endif %}">{% if sb0 %}{{ sb0.hero_sub | escape }}{% else %}{{ sb_empty_label | default: "No departures" | escape }}{% endif %}</div>
+        <div class="mf-hh-next">
+          {% for t in sb offset: 1 limit: 2 %}
+          <span class="mf-hh-chip">
+            {% render "ctmf_mini_badge", type: t.type, fg: fg %}
+            <span>{{ t.dep_short | escape }}</span>
+          </span>
+          {% else %}
+          <span>{{ sb0.miss_line | default: "—" | escape }}</span>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
+{% render "ctmf_title_bar", station: station, zone: zone, alert: alert, source: source, status_label: status_label, wx_summary: "" %}

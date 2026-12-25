@@ -1,7 +1,47 @@
-<div class="layout layout--col layout--center">
-  <span class="title title--large">Quadrant</span>
-</div>
+{% assign is_light = false %}
+{% if theme == "light" %}{% assign is_light = true %}{% endif %}
+{% if is_light %}{% assign fg = "#000000" %}{% else %}{% assign fg = "#FFFFFF" %}{% endif %}
+{% assign nb0 = nb[0] %}
+{% assign sb0 = sb[0] %}
+{% capture q_wx %}{% if wx.ok %}{{ wx.now }}{% endif %}{% endcapture %}
 
-<div class="title_bar">
-  <span class="title">My Plugin</span>
+<div class="layout mf-mash-layout">
+  <div class="mf-mash{% if is_light %} mf-mash--light{% endif %}">
+    {% render "ctmf_defs" %}
+    {% if alert.active %}
+    <div class="mf-mash-alert" data-clamp="1">{{ alert.badge | default: "ALERT" | escape }}: {{ alert.text | escape }}</div>
+    {% endif %}
+    <div class="mf-q-grid">
+      <div class="mf-q-col">
+        <div class="mf-q-dir">
+          <span>↑ SF</span>
+          {% if nb0 %}{% render "ctmf_mini_badge", type: nb0.type, fg: fg %}{% endif %}
+        </div>
+        <div class="mf-hh-hero">
+          <span class="mf-q-big">{{ nb0.dep | default: "--:--" | escape }}</span>
+          {% if nb0.mer != blank %}<span class="mf-hh-mer">{{ nb0.mer | escape }}</span>{% endif %}
+        </div>
+        {% assign nb0_warn = false %}
+        {% if nb0 %}{% if nb0.canceled %}{% assign nb0_warn = true %}{% elsif nb0.delay and nb0.delay >= 3 %}{% assign nb0_warn = true %}{% endif %}{% endif %}
+        <div class="mf-q-sub{% if nb0_warn %} mf-yel{% endif %}">{% if nb0 %}{{ nb0.hero_sub | escape }}{% else %}{{ nb_empty_label | default: "No departures" | escape }}{% endif %}</div>
+      </div>
+
+      <div class="mf-q-vdiv"></div>
+
+      <div class="mf-q-col">
+        <div class="mf-q-dir">
+          <span>↓ {% if sb_dir_label contains "Gilroy" %}Gilroy{% else %}SJ{% endif %}</span>
+          {% if sb0 %}{% render "ctmf_mini_badge", type: sb0.type, fg: fg %}{% endif %}
+        </div>
+        <div class="mf-hh-hero">
+          <span class="mf-q-big">{{ sb0.dep | default: "--:--" | escape }}</span>
+          {% if sb0.mer != blank %}<span class="mf-hh-mer">{{ sb0.mer | escape }}</span>{% endif %}
+        </div>
+        {% assign sb0_warn = false %}
+        {% if sb0 %}{% if sb0.canceled %}{% assign sb0_warn = true %}{% elsif sb0.delay and sb0.delay >= 3 %}{% assign sb0_warn = true %}{% endif %}{% endif %}
+        <div class="mf-q-sub{% if sb0_warn %} mf-yel{% endif %}">{% if sb0 %}{{ sb0.hero_sub | escape }}{% else %}{{ sb_empty_label | default: "No departures" | escape }}{% endif %}</div>
+      </div>
+    </div>
+  </div>
 </div>
+{% render "ctmf_title_bar", station: station, zone: zone, alert: alert, source: source, status_label: status_label, wx_summary: q_wx %}

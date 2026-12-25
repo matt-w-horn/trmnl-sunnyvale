@@ -8,9 +8,11 @@ import {
   GtfsFeedConfig,
   ServiceCode,
   StateVersion,
+  ZipSpec,
 } from "../config/constants.js";
 import { DEFAULT_STATION_ID, resolveStation, resolveWaypoints } from "../config/stations.js";
 import { GtfsScheduleParser } from "./parser.js";
+import { inflateRawWithLimit } from "./zip.js";
 
 /**
  * @typedef {import("../config/constants.js").DirectionValue} DirectionValue
@@ -21,9 +23,12 @@ import { GtfsScheduleParser } from "./parser.js";
  * @typedef {import("./parser.js").ScheduleTuple} ScheduleTuple
  * @typedef {import("./parser.js").ScheduleData} ScheduleData
  * @typedef {import("./parser.js").WaypointOffsets} WaypointOffsets
- * @typedef {{ v: 2, st: string, wp?: string, ok_at: number, try_at: number, etag: string, lm: string, src?: GtfsSourceValue, fe: string, z: string }} PackedScheduleStateV2
- * @typedef {{ v: 1, st?: string, ok_at?: number, try_at?: number, etag?: string, lm?: string, fs?: string, fe?: string, h?: string[], wn?: string, ws?: string, en?: string, es?: string }} PackedScheduleStateV1
- * @typedef {PackedScheduleStateV2 | PackedScheduleStateV1 | { v: number, st?: string, wp?: string, try_at?: number, ok_at?: number, etag?: string, lm?: string, src?: GtfsSourceValue, fe?: string, z?: string }} AnyTrmnlState
+ * @typedef {import("../board/weather.js").WeatherPayload} WeatherPayload
+ * @typedef {{ k: string, at: number, r?: Record<string, any>, d?: WeatherPayload }} CachedWeatherEntry
+ * @typedef {{ t: string, u: number, r: "auth" | "rate" }} Sf511BackoffEntry
+ * @typedef {{ v: 2, st: string, wp?: string, ok_at: number, try_at: number, etag: string, lm: string, src?: GtfsSourceValue, fe: string, z: string, wx?: CachedWeatherEntry, wx_bo?: number, k511_bo?: Sf511BackoffEntry }} PackedScheduleStateV2
+ * @typedef {{ v: 1, st?: string, ok_at?: number, try_at?: number, etag?: string, lm?: string, fs?: string, fe?: string, h?: string[], wn?: string, ws?: string, en?: string, es?: string, wx?: CachedWeatherEntry, wx_bo?: number, k511_bo?: Sf511BackoffEntry }} PackedScheduleStateV1
+ * @typedef {PackedScheduleStateV2 | PackedScheduleStateV1 | { v?: number, st?: string, wp?: string, try_at?: number, ok_at?: number, etag?: string, lm?: string, src?: GtfsSourceValue, fe?: string, z?: string, wx?: CachedWeatherEntry, wx_bo?: number, k511_bo?: Sf511BackoffEntry }} AnyTrmnlState
  */
 
 /**
@@ -233,10 +238,42 @@ export class ScheduleCache {
 
   /** @param {string} b64 */
   static async #inflateFromBase64(b64) {
-    const ds = new DecompressionStream("deflate-raw");
-    return new Response(
-      new Blob([ScheduleCache.#base64ToBytes(b64)]).stream().pipeThrough(ds)
-    ).text();
+    return inflateRawWithLimit(ScheduleCache.#base64ToBytes(b64), ZipSpec.MAX_STATE_UNCOMP_BYTES);
+  }
+
+  /**
+   * Strips optional waypoint offsets from a schedule for graceful degradation if state nears 8KB.
+   * @param {ScheduleData} schedule
+   * @returns {ScheduleData}
+   */
+  static #stripWaypoints(schedule) {
+    /** @param {ScheduleTuple[]} rows */
+    const stripRows = (rows) =>
+      rows.map(([m, t, c, d, dst]) => /** @type {ScheduleTuple} */ ([m, t, c, d, dst]));
+    return {
+      feed_start: schedule.feed_start,
+      feed_end: schedule.feed_end,
+      holidays: schedule.holidays,
+      weekday: { nb: stripRows(schedule.weekday.nb), sb: stripRows(schedule.weekday.sb) },
+      weekend: { nb: stripRows(schedule.weekend.nb), sb: stripRows(schedule.weekend.sb) },
+    };
+  }
+
+  /**
+   * Ensures a trmnl_state object stays within TRMNL's 8KB cap by trimming auxiliary caches first.
+   * @param {AnyTrmnlState | null} state
+   * @returns {AnyTrmnlState | null}
+   */
+  static fitState(state) {
+    if (!state) return null;
+    const fits = (/** @type {unknown} */ obj) =>
+      new TextEncoder().encode(JSON.stringify(obj)).length <= GtfsFeedConfig.STATE_MAX_BYTES;
+    if (fits(state)) return state;
+    if ("wx" in state && state.wx) {
+      const { wx: _wx, ...rest } = state;
+      if (fits(rest)) return rest;
+    }
+    return null;
   }
 
   /** @param {AnyTrmnlState | null | undefined} state */
@@ -257,38 +294,56 @@ export class ScheduleCache {
    */
   async pack(schedule, meta = {}) {
     if (!this.#validator.validate(schedule)) return null;
-    /** @type {Record<string, unknown>} */
-    const innerObj = {
-      fs: schedule.feed_start,
-      fe: schedule.feed_end,
-      h: schedule.holidays,
-      wn: ScheduleCache.#encodeSmartRows(schedule.weekday.nb, Direction.NB),
-      ws: ScheduleCache.#encodeSmartRows(schedule.weekday.sb, Direction.SB),
-      en: ScheduleCache.#encodeSmartRows(schedule.weekend.nb, Direction.NB),
-      es: ScheduleCache.#encodeSmartRows(schedule.weekend.sb, Direction.SB),
+    /** @param {ScheduleData} sched */
+    const encodeState = async (sched) => {
+      /** @type {Record<string, unknown>} */
+      const innerObj = {
+        fs: sched.feed_start,
+        fe: sched.feed_end,
+        h: sched.holidays,
+        wn: ScheduleCache.#encodeSmartRows(sched.weekday.nb, Direction.NB),
+        ws: ScheduleCache.#encodeSmartRows(sched.weekday.sb, Direction.SB),
+        en: ScheduleCache.#encodeSmartRows(sched.weekend.nb, Direction.NB),
+        es: ScheduleCache.#encodeSmartRows(sched.weekend.sb, Direction.SB),
+      };
+      if (sched.waypoints) innerObj.w = sched.waypoints;
+      const z = await ScheduleCache.#deflateToBase64(JSON.stringify(innerObj));
+      /** @type {PackedScheduleStateV2} */
+      const state = {
+        v: StateVersion.V2,
+        st: this.#stationId,
+        wp: this.#waypoints.signature,
+        ok_at: Math.floor(meta.ok_at || 0),
+        try_at: Math.floor(meta.try_at || 0),
+        etag: meta.etag || "",
+        lm: meta.lm || "",
+        fe: sched.feed_end,
+        z,
+      };
+      if (meta.src) state.src = meta.src;
+      return state;
     };
-    if (schedule.waypoints) innerObj.w = schedule.waypoints;
-    const z = await ScheduleCache.#deflateToBase64(JSON.stringify(innerObj));
-    /** @type {PackedScheduleStateV2} */
-    const state = {
-      v: StateVersion.V2,
-      st: this.#stationId,
-      wp: this.#waypoints.signature,
-      ok_at: Math.floor(meta.ok_at || 0),
-      try_at: Math.floor(meta.try_at || 0),
-      etag: meta.etag || "",
-      lm: meta.lm || "",
-      fe: schedule.feed_end,
-      z,
-    };
-    if (meta.src) state.src = meta.src;
-    if (new TextEncoder().encode(JSON.stringify(state)).length > GtfsFeedConfig.STATE_MAX_BYTES) {
-      return null;
+
+    const full = await encodeState(schedule);
+    if (new TextEncoder().encode(JSON.stringify(full)).length <= GtfsFeedConfig.STATE_MAX_BYTES) {
+      return full;
     }
-    return state;
+    if (schedule.waypoints) {
+      const compact = await encodeState(ScheduleCache.#stripWaypoints(schedule));
+      if (
+        new TextEncoder().encode(JSON.stringify(compact)).length <= GtfsFeedConfig.STATE_MAX_BYTES
+      ) {
+        return compact;
+      }
+    }
+    return null;
   }
 
   /**
+   * Unpacks a cached schedule for the current station.
+   * When waypoint configuration changes (`state.wp !== signature`), the valid timetable is still
+   * returned so departures are never wiped to `--:--` if the subsequent GTFS re-sync fails,
+   * while `shouldSync()` still triggers an immediate refresh to pick up the new waypoint offsets.
    * @param {AnyTrmnlState | null | undefined} state
    * @returns {Promise<ScheduleData | null>}
    */
@@ -298,7 +353,6 @@ export class ScheduleCache {
     if (stId !== this.#stationId) return null;
 
     if (state.v === StateVersion.V2 && typeof state.z === "string" && state.z.length > 0) {
-      if (state.wp && String(state.wp) !== this.#waypoints.signature) return null;
       try {
         const inner = JSON.parse(await ScheduleCache.#inflateFromBase64(state.z));
         const wn = ScheduleCache.#decodeSmartRows(inner?.wn, Direction.NB);

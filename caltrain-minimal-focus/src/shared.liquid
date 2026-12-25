@@ -1,1 +1,1318 @@
+<style>
+  /* Full View Canvas: 100%x100% locks to exact 800x480 on OG/OG-BWRY and scales cleanly to TRMNL X & Portrait */
+  .view--full .layout.mf-layout {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    overflow: hidden !important;
+  }
+  .mf-defs-svg {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+  }
+  .mf-svg {
+    display: block;
+    flex-shrink: 0;
+  }
+  .mf-badge-num-5 {
+    font-variation-settings: "wght" 750;
+  }
+  .mf-badge-num-stroke {
+    font-variation-settings: "wght" 800;
+    paint-order: stroke fill;
+  }
 
+  .mf-root {
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 18px 24px 18px 24px;
+    margin: 0;
+    background: #000000;
+    color: #FFFFFF;
+    font-family: "TRMNL16", "Inter Variable", sans-serif;
+    -webkit-font-smoothing: none;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font-variant-numeric: tabular-nums;
+  }
+  .mf-root * { box-sizing: border-box; }
+
+  /* Even 48px Header (36px inner + 10px pad + 2px border) keeps every child on exact integer y */
+  .mf-top {
+    height: 48px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .mf-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    height: 36px;
+    min-width: 0;
+  }
+  .mf-brand-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    height: 36px;
+    min-width: 0;
+  }
+  .mf-city {
+    font-family: "TRMNL21", sans-serif;
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 22px;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mf-zone-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 4px;
+    background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR42mP8//8/AwMDA4QCADLpBfxpcGX8AAAAAElFTkSuQmCC");
+    image-rendering: pixelated;
+    color: #000000;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 16px;
+    border: 1px solid #FFFFFF;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .mf-status-slot {
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+  .mf-status-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 16px;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .mf-status-offline {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 4px;
+    background: #FFFF00;
+    color: #000000;
+    display: inline-flex;
+    align-items: center;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 16px;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .mf-status-alert {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 4px;
+    background: #FF0000;
+    border: 2px solid #FFFFFF;
+    color: #FFFFFF;
+    display: inline-flex;
+    align-items: center;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 16px;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+  .mf-alert-bar {
+    height: 32px;
+    border-bottom: 2px solid #FFFF00;
+    color: #FFFF00;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 30px;
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+  .mf-yel { color: #FFFF00; }
+
+  /* Symmetric 5-track grid on 800x480 OG: 176px Weather | 30px | 258px NB | 30px | 258px SB = 752px */
+  .mf-main {
+    width: 100%;
+    flex: 1;
+    display: grid;
+    grid-template-columns: 176px 30px 258px 30px 258px;
+    padding-top: 16px;
+    min-height: 0;
+  }
+  .mf-vdiv {
+    position: relative;
+    width: 30px;
+    height: 100%;
+  }
+  .mf-vdiv::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    bottom: 2px;
+    left: 14px;
+    width: 2px;
+    background: #FFFFFF;
+  }
+
+  /* Left Weather Column (Swapped A2+: Top Hero | Centered Graph | Bottom 3-Row Forecast) */
+  .mf-wx {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .mf-wx-top-blk { flex-shrink: 0; }
+  .mf-wx-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 36px;
+    margin-bottom: 6px;
+  }
+  .mf-wx-title--date {
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+  .mf-wx-hero-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 66px;
+    margin-bottom: 6px;
+    white-space: nowrap;
+  }
+  .mf-wx-big {
+    font-family: "Inter Variable", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-size: 74px;
+    font-weight: 520;
+    font-variation-settings: "wght" 520, "opsz" 32;
+    font-optical-sizing: auto;
+    font-feature-settings: "tnum" 1;
+    line-height: 66px;
+    letter-spacing: -0.025em;
+  }
+  .mf-wx-big--3 {
+    font-size: 56px;
+    line-height: 58px;
+    letter-spacing: -0.03em;
+  }
+  .mf-wx-hl-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    padding-bottom: 5px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .mf-wx-sub {
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mf-wx-mid-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    margin-top: 10px;
+    margin-bottom: 10px;
+    border-top: 2px solid #FFFFFF;
+    border-bottom: 2px solid #FFFFFF;
+    min-height: 0;
+  }
+  .mf-wx-spark-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .mf-spark-box { width: 176px; }
+  .mf-spark-svg { display: block; width: 176px; height: 56px; }
+  .mf-wx-smeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .mf-wx-rain-lbl, .mf-wx-sun {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .mf-wx-axis {
+    display: flex;
+    justify-content: space-between;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 12px;
+    margin-top: 3px;
+  }
+  .mf-wx-offline-msg {
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    padding: 18px 0;
+  }
+  .mf-wx-3rows-bot {
+    flex-shrink: 0;
+    padding-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mf-wx-3r {
+    display: grid;
+    grid-template-columns: 1fr 12px 42px;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+  .mf-wx-3r-t { text-align: right; }
+
+  /* Equal-width NB & SB Train Columns (258px each on OG) */
+  .mf-train {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .mf-dir-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 36px;
+    margin-bottom: 6px;
+  }
+  .mf-dir {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 22px;
+    font-family: "TRMNL21", sans-serif;
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 22px;
+    white-space: nowrap;
+  }
+  /* Fixed integer widths on .mf-t-big lock TRMNL16 AM/PM onto exact integer x on OG (zero aliasing) */
+  .mf-hero-time {
+    display: flex;
+    align-items: flex-end;
+    gap: 0;
+    height: 66px;
+    margin-bottom: 6px;
+    white-space: nowrap;
+  }
+  .mf-t-big {
+    font-family: "Inter Variable", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-size: 74px;
+    font-weight: 520;
+    font-variation-settings: "wght" 520, "opsz" 32;
+    font-optical-sizing: auto;
+    font-feature-settings: "tnum" 1, "calt" 1;
+    line-height: 66px;
+    letter-spacing: -0.025em;
+  }
+  .mf-t-big--4 { width: 158px; }
+  .mf-t-big--5 { width: 202px; }
+  .mf-t-mer {
+    font-family: "TRMNL16", sans-serif;
+    -webkit-font-smoothing: none;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 16px;
+    padding-bottom: 5px;
+  }
+  .mf-sub-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .mf-sub {
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Compact 12px Vertical Route Track (up to 3 intermediate stops + terminus) */
+  .mf-track {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin-top: 6px;
+  }
+  .mf-stop {
+    display: grid;
+    grid-template-columns: 14px 1fr auto;
+    align-items: center;
+    gap: 7px;
+    height: 18px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .mf-stop-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mf-stop-t { text-align: right; }
+
+  .mf-miss-line {
+    margin-top: 6px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Quiet All-12px Follow-Up Box with Pixel-Snapped 14x14 Markers */
+  .mf-follow {
+    border-top: 2px solid #FFFFFF;
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .mf-item {
+    display: grid;
+    grid-template-columns: 46px 14px 1fr;
+    align-items: center;
+    gap: 6px;
+    height: 16px;
+  }
+  .mf-item-t {
+    font-family: "TRMNL12", sans-serif;
+    -webkit-font-smoothing: none;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .mf-item-right {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    height: 16px;
+    min-width: 0;
+  }
+  .mf-item-svc {
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mf-item-arr {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+    flex-shrink: 0;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .mf-item-arr--text {
+    display: inline-block;
+    flex-shrink: 0;
+    text-align: right;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+
+  /* Alert banner compaction (integer pixel metrics throughout on OG) */
+  .mf-root--alert .mf-main { padding-top: 10px; }
+  .mf-root--alert .mf-wx-hero-row { height: 58px; margin-bottom: 4px; }
+  .mf-root--alert .mf-wx-big { font-size: 66px; line-height: 58px; }
+  .mf-root--alert .mf-wx-big--3 { font-size: 52px; line-height: 52px; }
+  .mf-root--alert .mf-wx-mid-wrap { margin-top: 8px; margin-bottom: 8px; }
+  .mf-root--alert .mf-wx-3rows-bot { padding-top: 2px; gap: 7px; }
+  .mf-root--alert .mf-hero-time { height: 58px; margin-bottom: 4px; }
+  .mf-root--alert .mf-t-big { font-size: 66px; line-height: 58px; }
+  .mf-root--alert .mf-t-big--4 { width: 142px; }
+  .mf-root--alert .mf-t-big--5 { width: 180px; }
+  .mf-root--alert .mf-t-mer { padding-bottom: 4px; }
+  .mf-root--alert .mf-sub-block { gap: 2px; }
+  .mf-root--alert .mf-track { margin-top: 3px; }
+  .mf-root--alert .mf-miss-line { margin-top: 4px; }
+  .mf-root--alert .mf-follow { padding-top: 8px; gap: 6px; }
+
+  /* Purpose-tuned 4-ink BWRY Light Mode (Paper White ground, Black ink, Black-on-Yellow highlights) */
+  .mf-root--light {
+    background: #FFFFFF;
+    color: #000000;
+  }
+  .mf-root--light .mf-top { border-bottom-color: #000000; }
+  .mf-root--light .mf-city { color: #000000; }
+  .mf-root--light .mf-zone-pill { border: 2px solid #000000; }
+  .mf-root--light .mf-status-offline { border: 2px solid #000000; }
+  .mf-root--light .mf-status-alert { border: 2px solid #000000; }
+  .mf-root--light .mf-alert-bar {
+    background: #FFFF00;
+    color: #000000;
+    border-bottom: 2px solid #000000;
+    padding: 0 8px;
+  }
+  .mf-root--light .mf-yel {
+    background: #FFFF00;
+    color: #000000;
+    padding: 0 2px;
+    border-radius: 3px;
+  }
+  .mf-root--light .mf-vdiv::after { background: #000000; }
+  .mf-root--light .mf-wx-mid-wrap { border-color: #000000; }
+  .mf-root--light .mf-follow { border-top-color: #000000; }
+
+  /* ============================================================================
+   * TRMNL X (Large Landscape: 1040x780 logical / 1872x1404 physical)
+   * ============================================================================ */
+  .screen--lg:not(.screen--portrait) .mf-root { padding: 26px 32px; }
+  .screen--lg:not(.screen--portrait) .mf-top { height: 60px; padding-bottom: 12px; }
+  .screen--lg:not(.screen--portrait) .mf-city { font-size: 28px; line-height: 30px; }
+  .screen--lg:not(.screen--portrait) .mf-zone-pill { height: 28px; padding: 0 10px; font-size: 18px; line-height: 18px; }
+  .screen--lg:not(.screen--portrait) .mf-status-live,
+  .screen--lg:not(.screen--portrait) .mf-status-offline,
+  .screen--lg:not(.screen--portrait) .mf-status-alert { font-size: 18px; line-height: 20px; height: 34px; }
+  .screen--lg:not(.screen--portrait) .mf-alert-bar { height: 38px; font-size: 18px; line-height: 36px; }
+  .screen--lg:not(.screen--portrait) .mf-main {
+    grid-template-columns: 248px 36px 1fr 36px 1fr;
+    padding-top: 22px;
+  }
+  .screen--lg:not(.screen--portrait) .mf-vdiv { width: 36px; }
+  .screen--lg:not(.screen--portrait) .mf-vdiv::after { left: 17px; }
+  .screen--lg:not(.screen--portrait) .mf-dir-row,
+  .screen--lg:not(.screen--portrait) .mf-wx-hdr { height: 42px; margin-bottom: 10px; }
+  .screen--lg:not(.screen--portrait) .mf-dir { font-size: 26px; line-height: 28px; height: 28px; }
+  .screen--lg:not(.screen--portrait) .mf-wx-title--date { font-size: 20px; line-height: 24px; }
+  .screen--lg:not(.screen--portrait) .mf-hero-time,
+  .screen--lg:not(.screen--portrait) .mf-wx-hero-row { height: 90px; margin-bottom: 10px; }
+  .screen--lg:not(.screen--portrait) .mf-t-big,
+  .screen--lg:not(.screen--portrait) .mf-wx-big { font-size: 98px; line-height: 88px; }
+  .screen--lg:not(.screen--portrait) .mf-wx-big--3 { font-size: 74px; line-height: 76px; }
+  .screen--lg:not(.screen--portrait) .mf-t-big--4,
+  .screen--lg:not(.screen--portrait) .mf-t-big--5 { width: auto; margin-right: 6px; }
+  .screen--lg:not(.screen--portrait) .mf-t-mer { font-size: 22px; line-height: 22px; padding-bottom: 8px; }
+  .screen--lg:not(.screen--portrait) .mf-wx-hl-stack { font-size: 16px; line-height: 18px; gap: 6px; }
+  .screen--lg:not(.screen--portrait) .mf-sub,
+  .screen--lg:not(.screen--portrait) .mf-wx-sub { font-size: 20px; line-height: 26px; }
+  .screen--lg:not(.screen--portrait) .mf-sub-block { gap: 8px; }
+  .screen--lg:not(.screen--portrait) .mf-track { margin-top: 10px; }
+  .screen--lg:not(.screen--portrait) .mf-stop { height: 28px; font-size: 16px; line-height: 20px; gap: 10px; }
+  .screen--lg:not(.screen--portrait) .mf-miss-line { margin-top: 10px; font-size: 16px; line-height: 20px; }
+  .screen--lg:not(.screen--portrait) .mf-follow { padding-top: 16px; gap: 12px; }
+  .screen--lg:not(.screen--portrait) .mf-item { grid-template-columns: 62px 16px 1fr; gap: 8px; height: 24px; }
+  .screen--lg:not(.screen--portrait) .mf-item-t,
+  .screen--lg:not(.screen--portrait) .mf-item-svc,
+  .screen--lg:not(.screen--portrait) .mf-item-arr,
+  .screen--lg:not(.screen--portrait) .mf-item-arr--text { font-size: 16px; line-height: 20px; }
+  .screen--lg:not(.screen--portrait) .mf-spark-box { width: 100%; }
+  .screen--lg:not(.screen--portrait) .mf-spark-svg { width: 100%; height: auto; }
+  .screen--lg:not(.screen--portrait) .mf-wx-smeta,
+  .screen--lg:not(.screen--portrait) .mf-wx-axis { font-size: 15px; line-height: 18px; }
+  .screen--lg:not(.screen--portrait) .mf-wx-3rows-bot { gap: 12px; }
+  .screen--lg:not(.screen--portrait) .mf-wx-3r { height: 28px; font-size: 20px; line-height: 26px; grid-template-columns: 1fr 16px 54px; }
+
+  /* ============================================================================
+   * Portrait Mode (OG Portrait 480x800 & TRMNL X Portrait 780x1040)
+   * Reflows to NB | SB side-by-side on top + horizontal Weather band across bottom
+   * ============================================================================ */
+  .screen--portrait .mf-root { padding: 16px 18px; }
+  .screen--portrait .mf-main {
+    grid-template-columns: 1fr 20px 1fr;
+    grid-template-rows: 1fr auto;
+    padding-top: 12px;
+  }
+  .screen--portrait .mf-vdiv--wx { display: none; }
+  .screen--portrait .mf-vdiv--tr { width: 20px; grid-row: 1; grid-column: 2; }
+  .screen--portrait .mf-vdiv--tr::after { left: 9px; }
+  .screen--portrait .mf-train--nb { grid-row: 1; grid-column: 1; }
+  .screen--portrait .mf-train--sb { grid-row: 1; grid-column: 3; }
+  .screen--portrait .mf-wx {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    border-top: 2px solid #FFFFFF;
+    margin-top: 14px;
+    padding-top: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    align-items: center;
+  }
+  .screen--portrait .mf-root--light .mf-wx { border-top-color: #000000; }
+  .screen--portrait .mf-wx-mid-wrap {
+    margin: 0;
+    border-top: 0;
+    border-bottom: 0;
+    justify-content: flex-start;
+  }
+  .screen--portrait .mf-wx-3rows-bot {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    justify-content: space-between;
+    border-top: 1px solid #FFFFFF;
+    padding-top: 8px;
+    gap: 10px;
+  }
+  .screen--portrait .mf-root--light .mf-wx-3rows-bot { border-top-color: #000000; }
+  .screen--portrait .mf-wx-3r { grid-template-columns: auto 12px auto; gap: 5px; font-size: 14px; }
+  .screen--portrait .mf-spark-box { width: 100%; }
+  .screen--portrait .mf-spark-svg { width: 100%; height: auto; }
+  .screen--portrait .mf-dir { font-size: 16px; line-height: 18px; gap: 5px; }
+  .screen--portrait .mf-hero-time { height: 52px; }
+  .screen--portrait .mf-t-big { font-size: 52px; line-height: 50px; }
+  .screen--portrait .mf-t-big--4,
+  .screen--portrait .mf-t-big--5 { width: auto; margin-right: 4px; }
+  .screen--portrait .mf-t-mer { font-size: 14px; padding-bottom: 3px; }
+  .screen--portrait .mf-sub { font-size: 14px; line-height: 18px; }
+  .screen--portrait .mf-item { grid-template-columns: 42px 14px 1fr; gap: 4px; }
+  .screen--portrait.screen--lg .mf-root { padding: 24px 28px; }
+  .screen--portrait.screen--lg .mf-dir { font-size: 22px; line-height: 24px; }
+  .screen--portrait.screen--lg .mf-hero-time { height: 78px; }
+  .screen--portrait.screen--lg .mf-t-big { font-size: 78px; line-height: 74px; }
+  .screen--portrait.screen--lg .mf-t-mer { font-size: 20px; }
+  .screen--portrait.screen--lg .mf-sub { font-size: 18px; line-height: 22px; }
+  .screen--portrait.screen--lg .mf-stop,
+  .screen--portrait.screen--lg .mf-miss-line,
+  .screen--portrait.screen--lg .mf-item-t,
+  .screen--portrait.screen--lg .mf-item-svc,
+  .screen--portrait.screen--lg .mf-item-arr { font-size: 15px; line-height: 18px; }
+  .screen--portrait.screen--lg .mf-stop { height: 24px; }
+  .screen--portrait.screen--lg .mf-item { grid-template-columns: 56px 14px 1fr; height: 22px; }
+  .screen--portrait.screen--lg .mf-wx-3r { font-size: 18px; }
+
+  /* ============================================================================
+   * Mashup Views (Half Horizontal, Half Vertical, Quadrant) with sibling .title_bar
+   * ============================================================================ */
+  .mf-mash-layout {
+    width: 100% !important;
+    height: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+  .mf-mash {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    padding: 10px 14px;
+    background: #000000;
+    color: #FFFFFF;
+    font-family: "TRMNL16", "Inter Variable", sans-serif;
+    -webkit-font-smoothing: none;
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .mf-mash * { box-sizing: border-box; }
+  .mf-mash--light { background: #FFFFFF; color: #000000; }
+  .mf-mash-alert {
+    height: 22px;
+    line-height: 20px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    color: #FFFF00;
+    border-bottom: 1px solid #FFFF00;
+    margin-bottom: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+  .mf-mash--light .mf-mash-alert {
+    background: #FFFF00;
+    color: #000000;
+    border-bottom-color: #000000;
+    padding: 0 6px;
+  }
+  .mf-mash--light .mf-yel {
+    background: #FFFF00;
+    color: #000000;
+    padding: 0 2px;
+    border-radius: 2px;
+  }
+
+  /* Half Horizontal: 3-column shelf (Weather | NB | SB) */
+  .mf-hh-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(140px, 23%) 18px 1fr 18px 1fr;
+    align-items: stretch;
+  }
+  .mf-hh-vdiv { position: relative; width: 18px; }
+  .mf-hh-vdiv::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 8px;
+    width: 2px;
+    background: #FFFFFF;
+  }
+  .mf-mash--light .mf-hh-vdiv::after { background: #000000; }
+  .mf-hh-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .mf-hh-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 18px;
+    white-space: nowrap;
+  }
+  .mf-hh-hero {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .mf-hh-big {
+    font-family: "Inter Variable", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-size: 52px;
+    font-weight: 550;
+    font-variation-settings: "wght" 550, "opsz" 32;
+    font-feature-settings: "tnum" 1;
+    line-height: 48px;
+    letter-spacing: -0.025em;
+  }
+  .mf-hh-mer { font-family: "TRMNL12", sans-serif; font-size: 12px; font-weight: 700; }
+  .mf-hh-sub {
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mf-hh-next {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 5px;
+    border-top: 1px solid #FFFFFF;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .mf-mash--light .mf-hh-next { border-top-color: #000000; }
+  .mf-hh-chip { display: inline-flex; align-items: center; gap: 4px; }
+
+  /* Half Vertical: Stacked NB / SB / Compact Weather strip */
+  .mf-hv-stack {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .mf-hv-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .mf-hv-div { height: 2px; background: #FFFFFF; flex-shrink: 0; }
+  .mf-mash--light .mf-hv-div { background: #000000; }
+  .mf-hv-wx {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .mf-hv-wx-left { display: flex; align-items: center; gap: 8px; }
+  .mf-hv-wx-temp {
+    font-family: "Inter Variable", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-size: 38px;
+    font-weight: 550;
+    font-variation-settings: "wght" 550, "opsz" 32;
+    line-height: 36px;
+  }
+  .mf-hv-wx-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  /* Quadrant: Glanceable NB | SB pair */
+  .mf-q-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 14px 1fr;
+    align-items: stretch;
+  }
+  .mf-q-vdiv { position: relative; width: 14px; }
+  .mf-q-vdiv::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 6px;
+    width: 2px;
+    background: #FFFFFF;
+  }
+  .mf-mash--light .mf-q-vdiv::after { background: #000000; }
+  .mf-q-col {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .mf-q-dir {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .mf-q-big {
+    font-family: "Inter Variable", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-size: 46px;
+    font-weight: 560;
+    font-variation-settings: "wght" 560, "opsz" 32;
+    font-feature-settings: "tnum" 1;
+    line-height: 44px;
+    letter-spacing: -0.025em;
+  }
+  .mf-q-sub {
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .screen--lg .mf-hh-big { font-size: 68px; line-height: 62px; }
+  .screen--lg .mf-hh-hdr { font-size: 20px; line-height: 22px; }
+  .screen--lg .mf-hh-sub,
+  .screen--lg .mf-hh-next,
+  .screen--lg .mf-hv-wx-meta,
+  .screen--lg .mf-q-sub { font-size: 15px; line-height: 18px; }
+  .screen--lg .mf-q-big { font-size: 60px; line-height: 56px; }
+  .screen--lg .mf-q-dir { font-size: 20px; line-height: 22px; }
+  .screen--lg .mf-hv-wx-temp { font-size: 48px; line-height: 44px; }
+
+  /* ============================================================================
+   * Grayscale / Monochrome Device Adaptation (1-bit OG, 2-bit OGv2, 4-bit TRMNL X)
+   * Explicitly excludes color panels (.screen--color-*) so OG BWRY is 100% untouched.
+   * ============================================================================ */
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-exp-fill {
+    fill: #FFFFFF;
+    stroke: #FFFFFF;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-exp-txt {
+    fill: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-ltd-fill {
+    fill: url(#ctmf-bw-50);
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-loc-fill {
+    fill: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-loc-txt {
+    fill: #FFFFFF;
+    stroke: none;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-rain-fill {
+    fill: url(#ctmf-bw-50);
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-rain-cap {
+    fill: #FFFFFF;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-sun-fill {
+    fill: #FFFFFF;
+    stroke: #000000;
+    stroke-width: 2;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-roundel-bg {
+    fill: #000000;
+    stroke: #FFFFFF;
+    stroke-width: 24;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-live-dot,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-now-dot {
+    fill: #FFFFFF;
+    stroke: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-yel {
+    background: #FFFFFF;
+    color: #000000;
+    padding: 0 3px;
+    border-radius: 2px;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-stop.mf-yel .mf-rail-fill {
+    fill: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-stop.mf-yel .mf-rail-hole {
+    fill: #FFFFFF;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-item-right.mf-yel .mf-arr-ic {
+    fill: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-status-offline,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-status-alert,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-alert-bar,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) .mf-mash-alert {
+    background: #FFFFFF;
+    color: #000000;
+    border-color: #FFFFFF;
+    padding: 0 8px;
+  }
+
+  /* Grayscale Light Theme Overrides */
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-exp-fill {
+    fill: #000000;
+    stroke: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-exp-txt {
+    fill: #FFFFFF;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-loc-fill {
+    fill: #FFFFFF;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-loc-txt {
+    fill: #000000;
+    stroke: none;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-rain-cap {
+    fill: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-roundel-bg {
+    fill: #000000;
+    stroke: none;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-live-dot,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-now-dot {
+    fill: #000000;
+    stroke: #FFFFFF;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-yel,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-status-offline,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-status-alert,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-alert-bar,
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-mash-alert {
+    background: #000000;
+    color: #FFFFFF;
+    border-color: #000000;
+  }
+  :is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"]) :is(.mf-root--light, .mf-mash--light) .mf-item-right.mf-yel .mf-arr-ic {
+    fill: #FFFFFF;
+  }
+</style>
+
+{% template ctmf_defs %}
+<svg class="mf-defs-svg" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="ctmf-orange" width="2" height="2" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#FF0000" shape-rendering="crispEdges" />
+      <rect x="1" y="1" width="1" height="1" fill="#FF0000" shape-rendering="crispEdges" />
+      <rect x="1" y="0" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+      <rect x="0" y="1" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+    </pattern>
+    <pattern id="ctmf-champagne" width="2" height="2" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+      <rect x="1" y="1" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+      <rect x="1" y="0" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+      <rect x="0" y="1" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+    </pattern>
+    <pattern id="ctmf-platinum" width="2" height="2" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+      <rect x="1" y="0" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+      <rect x="0" y="1" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+      <rect x="1" y="1" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+    </pattern>
+    <pattern id="ctmf-olive-dark" width="2" height="2" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+      <rect x="1" y="0" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+      <rect x="0" y="1" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+      <rect x="1" y="1" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+    </pattern>
+    <pattern id="ctmf-olive-light" width="2" height="2" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+      <rect x="1" y="1" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+      <rect x="1" y="0" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+      <rect x="0" y="1" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+    </pattern>
+    <pattern id="ctmf-bw-50" width="2" height="2" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+      <rect x="1" y="1" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+      <rect x="1" y="0" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+      <rect x="0" y="1" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+    </pattern>
+  </defs>
+</svg>
+{% endtemplate %}
+
+{% template ctmf_roundel %}
+<svg class="{{ cls | default: 'mf-svg' }}" width="{{ size | default: 36 }}" height="{{ size | default: 36 }}" viewBox="0 0 700 700" xmlns="http://www.w3.org/2000/svg">
+  <circle class="mf-roundel-bg" cx="350" cy="350" r="322" fill="#FF0000" />
+  <g transform="translate(0,700) scale(0.1,-0.1)" fill="#FFFFFF" stroke="none">
+    <path d="M3315 6724 c-796 -62 -1485 -363 -2035 -890 -1034 -990 -1303 -2502 -671 -3763 158 -315 336 -565 580 -815 744 -760 1764 -1103 2808 -945 639 97 1262 404 1733 855 553 530 889 1200 982 1959 20 166 16 625 -6 790 -70 515 -235 954 -517 1375 -517 773 -1347 1289 -2269 1411 -139 18 -493 32 -605 23z m479 -739 c1143 -134 2052 -1044 2192 -2195 20 -169 15 -520 -11 -680 -110 -690 -508 -1306 -1093 -1692 -315 -207 -654 -335 -1049 -395 -137 -20 -518 -24 -648 -5 -478 68 -896 247 -1261 542 -191 154 -409 402 -549 625 -169 269 -298 618 -351 950 -24 157 -30 473 -10 639 95 813 568 1516 1291 1919 256 143 591 253 870 286 50 6 101 13 115 15 71 10 389 4 504 -9z"/>
+    <path d="M3315 5323 c-641 -76 -1166 -438 -1449 -997 -240 -475 -255 -1079 -37 -1567 48 -108 158 -284 203 -326 23 -22 22 -18 -14 90 -58 176 -72 273 -72 487 2 286 41 532 129 795 136 412 379 788 653 1016 352 292 747 411 1260 379 101 -7 186 -10 188 -7 7 7 -152 63 -246 87 -133 34 -275 50 -435 48 -82 0 -163 -3 -180 -5z"/>
+    <path d="M4911 4620 c36 -90 64 -198 78 -303 12 -88 13 -321 2 -411 -13 -102 16 -96 -480 -96 -234 0 -436 3 -448 6 -23 6 -23 9 -23 173 0 239 -29 333 -128 408 -58 44 -111 58 -217 56 -116 -1 -185 -26 -259 -94 -61 -56 -170 -212 -215 -310 -81 -172 -220 -741 -237 -964 -11 -160 25 -327 91 -416 107 -147 392 -156 566 -18 45 35 138 173 229 337 l62 112 458 0 458 0 -22 -72 c-195 -626 -686 -1089 -1287 -1213 -167 -35 -394 -43 -574 -21 -71 8 -131 14 -132 12 -2 -2 45 -19 104 -39 530 -181 1124 -100 1598 218 249 167 448 388 598 666 163 303 236 690 196 1047 -39 361 -187 716 -388 932 l-61 65 31 -75z"/>
+  </g>
+</svg>
+{% endtemplate %}
+
+{% template ctmf_status %}
+<span class="mf-status-slot">
+  {% if alert.active %}
+  <span class="mf-status-alert">{{ alert.badge | default: "SERVICE ALERT" | escape }}</span>
+  {% elsif source == "live" %}
+  <span class="mf-status-live">
+    <svg class="mf-svg" width="12" height="12" viewBox="0 0 12 12" xmlns="http://www.w3.org/2000/svg">
+      <circle class="mf-live-dot" cx="6" cy="6" r="4.5" fill="#FF0000" stroke="{{ fg }}" stroke-width="1.6" />
+    </svg>
+    <span>{{ status_label | default: "Live" | escape }}</span>
+  </span>
+  {% else %}
+  <span class="mf-status-offline">{{ status_label | default: "SCHED" | escape }}</span>
+  {% endif %}
+</span>
+{% endtemplate %}
+
+{% template ctmf_badge %}
+{% if type == "express" %}
+<svg class="mf-svg" width="{{ size | default: 36 }}" height="{{ size | default: 36 }}" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+  <polygon class="mf-exp-fill" points="18,2 34,18 18,34 2,18" fill="#FF0000" stroke="{{ fg }}" stroke-width="2.5" />
+  <text class="mf-badge-num-5 mf-exp-txt" x="18" y="18.5" dominant-baseline="central" text-anchor="middle" font-family="'Inter Variable', sans-serif" font-size="18" font-weight="800" fill="#FFFFFF">5</text>
+</svg>
+{% elsif type == "limited" %}
+<svg class="mf-svg" width="{{ size | default: 36 }}" height="{{ size | default: 36 }}" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+  <rect class="mf-ltd-fill" x="3" y="3" width="30" height="30" rx="6" fill="url(#ctmf-orange)" stroke="{{ fg }}" stroke-width="2.5" />
+  <text class="mf-badge-num-stroke" x="18" y="18.5" dominant-baseline="central" text-anchor="middle" font-family="'Inter Variable', sans-serif" font-size="19" font-weight="800" stroke="#000000" stroke-width="4.5" stroke-linejoin="round" fill="#FFFFFF">4</text>
+</svg>
+{% else %}
+<svg class="mf-svg" width="{{ size | default: 36 }}" height="{{ size | default: 36 }}" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+  <circle class="mf-loc-fill" cx="18" cy="18" r="15" fill="url(#ctmf-champagne)" stroke="{{ fg }}" stroke-width="2.5" />
+  <text class="mf-badge-num-stroke mf-loc-txt" x="18" y="18.5" dominant-baseline="central" text-anchor="middle" font-family="'Inter Variable', sans-serif" font-size="19" font-weight="800" stroke="#000000" stroke-width="4.5" stroke-linejoin="round" fill="#FFFFFF">1</text>
+</svg>
+{% endif %}
+{% endtemplate %}
+
+{% template ctmf_mini_badge %}
+{% if type == "express" %}
+<svg class="mf-svg" width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+  <polygon points="7,0 14,7 7,14 0,7" fill="{{ fg }}" />
+  <polygon class="mf-exp-fill" points="7,2 12,7 7,12 2,7" fill="#FF0000" />
+</svg>
+{% elsif type == "limited" %}
+<svg class="mf-svg" width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+  <rect x="2" y="0" width="10" height="14" fill="{{ fg }}" />
+  <rect x="0" y="2" width="14" height="10" fill="{{ fg }}" />
+  <rect x="1" y="1" width="12" height="12" fill="{{ fg }}" />
+  <rect class="mf-ltd-fill" x="2" y="2" width="10" height="10" fill="url(#ctmf-orange)" />
+</svg>
+{% else %}
+<svg class="mf-svg" width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+  <rect x="4" y="0" width="6" height="14" fill="{{ fg }}" />
+  <rect x="0" y="4" width="14" height="6" fill="{{ fg }}" />
+  <rect x="2" y="1" width="10" height="12" fill="{{ fg }}" />
+  <rect x="1" y="2" width="12" height="10" fill="{{ fg }}" />
+  <rect class="mf-loc-fill" x="4" y="2" width="6" height="10" fill="url(#ctmf-champagne)" />
+  <rect class="mf-loc-fill" x="2" y="4" width="10" height="6" fill="url(#ctmf-champagne)" />
+  <rect class="mf-loc-fill" x="3" y="3" width="8" height="8" fill="url(#ctmf-champagne)" />
+</svg>
+{% endif %}
+{% endtemplate %}
+
+{% template ctmf_wx_icon %}
+{% assign ic_sz = size | default: 36 %}
+{% if icon == "rain" %}
+<svg class="mf-svg" width="{{ ic_sz }}" height="{{ ic_sz }}" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+  <path d="M12 24h21a7 7 0 0 0 1-14 10 10 0 0 0-19-2A6.5 6.5 0 0 0 12 24Z" fill="url(#ctmf-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.4{% else %}2{% endif %}" />
+  <line x1="14" y1="29" x2="11" y2="39" stroke="{{ fg }}" stroke-width="3.6" stroke-linecap="round" />
+  <line x1="23" y1="29" x2="20" y2="39" stroke="{{ fg }}" stroke-width="3.6" stroke-linecap="round" />
+  <line x1="32" y1="29" x2="29" y2="39" stroke="{{ fg }}" stroke-width="3.6" stroke-linecap="round" />
+</svg>
+{% elsif icon == "partly_cloudy" %}
+<svg class="mf-svg" width="{{ ic_sz }}" height="{{ ic_sz }}" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+  <circle class="mf-sun-fill" cx="17" cy="17" r="9" fill="#FFFF00"{% if is_light %} stroke="#000000" stroke-width="2"{% endif %} />
+  <path d="M15 33h19a6.5 6.5 0 0 0 1-13 9 9 0 0 0-17-2 6 6 0 0 0-3 15Z" fill="url(#ctmf-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.4{% else %}2{% endif %}" />
+</svg>
+{% elsif icon == "cloudy" %}
+<svg class="mf-svg" width="{{ ic_sz }}" height="{{ ic_sz }}" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+  <path d="M11 31h23a7 7 0 0 0 1-14 10 10 0 0 0-19-2A6.5 6.5 0 0 0 11 31Z" fill="url(#ctmf-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.6{% else %}2{% endif %}" />
+</svg>
+{% elsif icon == "fog" %}
+<svg class="mf-svg" width="{{ ic_sz }}" height="{{ ic_sz }}" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+  <line x1="6" y1="15" x2="34" y2="15" stroke="{{ fg }}" stroke-width="3.5" stroke-linecap="round" />
+  <line x1="10" y1="23" x2="38" y2="23" stroke="{{ fg }}" stroke-width="3.5" stroke-linecap="round" />
+  <line x1="6" y1="31" x2="28" y2="31" stroke="{{ fg }}" stroke-width="3.5" stroke-linecap="round" />
+</svg>
+{% elsif icon == "moon" %}
+<svg class="mf-svg" width="{{ ic_sz }}" height="{{ ic_sz }}" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+  <path class="mf-sun-fill" d="M28 9a13 13 0 1 0 9 22 10 10 0 1 1-9-22Z" fill="{% if is_light %}url(#ctmf-champagne){% else %}#FFFF00{% endif %}" stroke="{{ fg }}" stroke-width="2.4" stroke-linejoin="round" />
+</svg>
+{% else %}
+<svg class="mf-svg" width="{{ ic_sz }}" height="{{ ic_sz }}" viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+  <circle class="mf-sun-fill" cx="22" cy="22" r="11" fill="#FFFF00"{% if is_light %} stroke="#000000" stroke-width="2"{% endif %} />
+  <line x1="22" y1="3" x2="22" y2="8" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+  <line x1="22" y1="36" x2="22" y2="41" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+  <line x1="3" y1="22" x2="8" y2="22" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+  <line x1="36" y1="22" x2="41" y2="22" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+  <line x1="9" y1="9" x2="12.5" y2="12.5" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+  <line x1="31.5" y1="31.5" x2="35" y2="35" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+  <line x1="35" y1="9" x2="31.5" y2="12.5" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+  <line x1="12.5" y1="31.5" x2="9" y2="35" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
+</svg>
+{% endif %}
+{% endtemplate %}
+
+{% template ctmf_mini_wx_icon %}
+{% if icon == "sun" %}
+<svg class="mf-svg" width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+  {% if is_light %}
+  <rect x="4" y="2" width="4" height="8" fill="#000000" />
+  <rect x="2" y="4" width="8" height="4" fill="#000000" />
+  <rect x="3" y="3" width="6" height="6" fill="#000000" />
+  <rect class="mf-sun-fill" x="4" y="3" width="4" height="6" fill="#FFFF00" />
+  <rect class="mf-sun-fill" x="3" y="4" width="6" height="4" fill="#FFFF00" />
+  <rect x="5" y="0" width="2" height="1" fill="#000000" />
+  <rect x="5" y="11" width="2" height="1" fill="#000000" />
+  <rect x="0" y="5" width="1" height="2" fill="#000000" />
+  <rect x="11" y="5" width="1" height="2" fill="#000000" />
+  {% else %}
+  <rect class="mf-sun-fill" x="4" y="3" width="4" height="6" fill="#FFFF00" />
+  <rect class="mf-sun-fill" x="3" y="4" width="6" height="4" fill="#FFFF00" />
+  <rect x="5" y="0" width="2" height="2" fill="#FFFFFF" />
+  <rect x="5" y="10" width="2" height="2" fill="#FFFFFF" />
+  <rect x="0" y="5" width="2" height="2" fill="#FFFFFF" />
+  <rect x="10" y="5" width="2" height="2" fill="#FFFFFF" />
+  {% endif %}
+</svg>
+{% elsif icon == "rain" %}
+<svg class="mf-svg" width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+  <rect x="3" y="1" width="6" height="5" fill="{{ fg }}" />
+  <rect x="1" y="3" width="10" height="3" fill="{{ fg }}" />
+  <rect x="3" y="8" width="2" height="3" fill="{{ fg }}" />
+  <rect x="7" y="8" width="2" height="3" fill="{{ fg }}" />
+</svg>
+{% else %}
+<svg class="mf-svg" width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+  <rect x="3" y="3" width="6" height="5" fill="{{ fg }}" />
+  <rect x="1" y="5" width="10" height="3" fill="{{ fg }}" />
+</svg>
+{% endif %}
+{% endtemplate %}
+
+{% template ctmf_train_col %}
+{% assign hero = rows[0] %}
+<div class="mf-train mf-train--{{ dir }}">
+  <div>
+    <div class="mf-dir-row">
+      <span class="mf-dir">
+        <svg class="mf-svg" width="18" height="22" viewBox="0 0 18 22" xmlns="http://www.w3.org/2000/svg">
+          {% if dir == "nb" %}
+          <path d="M9 2 L16 9 L13.5 11.5 L10.5 8.5 L10.5 20 L7.5 20 L7.5 8.5 L4.5 11.5 L2 9 Z" fill="{{ fg }}" />
+          {% else %}
+          <path d="M9 20 L16 13 L13.5 10.5 L10.5 13.5 L10.5 2 L7.5 2 L7.5 13.5 L4.5 10.5 L2 13 Z" fill="{{ fg }}" />
+          {% endif %}
+        </svg>
+        <span>{% if dir == "nb" %}{{ dir_label | default: "San Francisco" | remove: "↑ " | escape }}{% else %}{{ dir_label | default: "San Jose" | remove: "↓ " | escape }}{% endif %}</span>
+      </span>
+      {% if hero %}
+      {% render "ctmf_badge", type: hero.type, fg: fg, size: 36 %}
+      {% endif %}
+    </div>
+    {% assign hero_dep = hero.dep | default: "--:--" %}
+    <div class="mf-hero-time">
+      <span class="mf-t-big{% if hero.mer != blank %}{% if hero_dep.size <= 4 %} mf-t-big--4{% else %} mf-t-big--5{% endif %}{% endif %}">{{ hero_dep | escape }}</span>
+      {% if hero.mer != blank %}<span class="mf-t-mer">{{ hero.mer | escape }}</span>{% endif %}
+    </div>
+    {% assign hero_warn = false %}
+    {% assign hero_delayed = false %}
+    {% if hero %}
+      {% if hero.canceled %}{% assign hero_warn = true %}{% endif %}
+      {% if hero.delay and hero.delay >= 3 %}{% assign hero_warn = true %}{% assign hero_delayed = true %}{% endif %}
+    {% endif %}
+    {% if hero_delayed and is_light == false %}
+      {% assign rail_col = "#FFFF00" %}
+    {% else %}
+      {% assign rail_col = fg %}
+    {% endif %}
+    <div class="mf-sub-block">
+      <div class="mf-sub{% if hero_warn %} mf-yel{% endif %}">{% if hero %}{{ hero.hero_sub | escape }}{% else %}{{ empty_label | default: "No departures" | escape }}{% endif %}</div>
+      {% if hero and hero.track_stops.size > 0 %}
+      <div class="mf-track">
+        {% for st in hero.track_stops limit: 4 %}
+        <div class="mf-stop{% if hero_delayed and is_light == false %} mf-yel{% endif %}">
+          <svg class="mf-svg" width="14" height="18" viewBox="0 0 14 18" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+            <rect class="mf-rail-fill" x="6" y="0" width="2" height="9" fill="{{ rail_col }}" />
+            {% unless forloop.last %}<rect class="mf-rail-fill" x="6" y="9" width="2" height="9" fill="{{ rail_col }}" />{% endunless %}
+            {% if st.kind == "stop" %}
+            <rect class="mf-rail-fill" x="4" y="5" width="6" height="8" fill="{{ rail_col }}" />
+            <rect class="mf-rail-fill" x="3" y="6" width="8" height="6" fill="{{ rail_col }}" />
+            {% elsif st.kind == "skip" %}
+            <rect class="mf-rail-fill" x="4" y="5" width="6" height="8" fill="{{ rail_col }}" />
+            <rect class="mf-rail-fill" x="3" y="6" width="8" height="6" fill="{{ rail_col }}" />
+            <rect class="mf-rail-hole" x="5" y="7" width="4" height="4" fill="{{ bg }}" />
+            {% else %}
+            <rect class="mf-rail-fill" x="2" y="5" width="10" height="8" fill="{{ rail_col }}" />
+            {% endif %}
+          </svg>
+          <span class="mf-stop-name">{{ st.name | escape }}</span>
+          <span class="mf-stop-t">{% if hero_delayed and is_light and st.kind == "end" %}<span class="mf-yel">{{ st.time | escape }}</span>{% else %}{{ st.time | escape }}{% endif %}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if hero and hero.miss_line != blank %}
+      <div class="mf-miss-line">{{ hero.miss_line | escape }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if rows.size > 1 %}
+  <div class="mf-follow">
+    {% for t in rows offset: 1 limit: 3 %}
+    {% assign t_warn = false %}
+    {% if t.canceled %}{% assign t_warn = true %}{% elsif t.delay and t.delay >= 3 %}{% assign t_warn = true %}{% endif %}
+    {% if t_warn and is_light %}
+      {% assign t_ic_col = "#000000" %}
+    {% elsif t_warn %}
+      {% assign t_ic_col = "#FFFF00" %}
+    {% else %}
+      {% assign t_ic_col = fg %}
+    {% endif %}
+    <div class="mf-item">
+      <span class="mf-item-t">{% if t_warn %}<span class="mf-yel">{{ t.dep_short | escape }}</span>{% else %}{{ t.dep_short | escape }}{% endif %}</span>
+      {% render "ctmf_mini_badge", type: t.type, fg: fg %}
+      <div class="mf-item-right{% if t_warn %} mf-yel{% endif %}">
+        <span class="mf-item-svc">{{ t.follow_lbl | escape }}</span>
+        {% if t.canceled %}
+        <span class="mf-item-arr--text">Canceled</span>
+        {% elsif t.follow_arr != blank %}
+        <span class="mf-item-arr">
+          <svg class="mf-svg" width="11" height="10" viewBox="0 0 11 10" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+            <rect class="mf-arr-ic" x="0" y="4" width="7" height="2" fill="{{ t_ic_col }}" />
+            <rect class="mf-arr-ic" x="4" y="2" width="2" height="2" fill="{{ t_ic_col }}" />
+            <rect class="mf-arr-ic" x="5" y="3" width="2" height="4" fill="{{ t_ic_col }}" />
+            <rect class="mf-arr-ic" x="4" y="6" width="2" height="2" fill="{{ t_ic_col }}" />
+            <rect class="mf-arr-ic" x="9" y="1" width="2" height="8" fill="{{ t_ic_col }}" />
+          </svg>
+          <span>{{ t.follow_arr | escape }}</span>
+        </span>
+        {% else %}
+        <span></span>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endtemplate %}
+
+{% template ctmf_title_bar %}
+<div class="title_bar">
+  {% render "ctmf_roundel", size: 24, cls: "image" %}
+  <span class="title">{{ station | default: "Sunnyvale" | escape }} · {{ zone | default: "Zone 3" | escape }}</span>
+  <span class="instance">{% if alert.active %}{{ alert.badge | default: "SERVICE ALERT" | escape }}{% elsif wx_summary != blank %}{{ wx_summary | escape }} · {% endif %}{% if source == "live" %}{{ status_label | default: "Live" | escape }}{% else %}{{ status_label | default: "SCHED" | escape }}{% endif %}</span>
+</div>
+{% endtemplate %}

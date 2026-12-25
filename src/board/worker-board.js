@@ -278,7 +278,12 @@ export class WorkerBoardBuilder extends BoardBuilder {
       zone: this.station.zone,
       source,
       as_of: asOf,
-      status_label: source === BoardSource.LIVE ? `Live · ${asOf}` : `OFFLINE · SCHED ${asOf}`,
+      status_label:
+        source === BoardSource.LIVE
+          ? `Live · ${asOf}`
+          : !apiKey || forceFallback
+            ? `SCHED · ${asOf}`
+            : `OFFLINE · SCHED ${asOf}`,
       next_refresh_seconds: this.computeNextRefreshSeconds(nowDate, nbFull, sbFull),
       alert,
       wx,

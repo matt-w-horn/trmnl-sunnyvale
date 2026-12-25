@@ -2,6 +2,7 @@
 
 import {
   ApiEndpoint,
+  BoardLimits,
   GtfsCacheState,
   GtfsFeedConfig,
   GtfsSource,
@@ -90,34 +91,47 @@ export class GtfsSyncClient {
 
   /**
    * Fetches GTFS from Trillium first, falling back to 511 datafeeds if Trillium fails and apiKey exists.
-   * Never sends Trillium conditional headers to 511 (or vice versa), and skips conditional
-   * headers when waypoint selection changed so we re-extract fresh waypoint offsets.
+   * Never sends Trillium conditional headers to 511 (or vice versa), skips conditional
+   * headers when waypoint selection changed so we re-extract fresh waypoint offsets, and
+   * enforces a shared wall-clock deadline so sequential fetches never breach TRMNL's 5s timeout.
    * @param {number} timeoutMs
+   * @param {number | null} [deadlineMs]
    * @returns {Promise<GtfsFetchResult>}
    */
-  async fetchWithFallback(timeoutMs) {
+  async fetchWithFallback(timeoutMs, deadlineMs = null) {
+    const remainingMs = () =>
+      deadlineMs != null ? Math.max(0, deadlineMs - Date.now()) : timeoutMs;
     const prevSrc = this.#prevState && "src" in this.#prevState ? this.#prevState.src : undefined;
     const prevWp = this.#prevState && "wp" in this.#prevState ? this.#prevState.wp : undefined;
     const wpMatches = !this.#waypoints || prevWp === this.#waypoints.signature;
     const useTrilliumCond = Boolean(
       this.#hasCached && wpMatches && (!prevSrc || prevSrc === GtfsSource.TRILLIUM)
     );
+    const trilliumTimeout =
+      deadlineMs != null
+        ? Math.min(timeoutMs, BoardLimits.TRILLIUM_TIMEOUT_MS, remainingMs())
+        : timeoutMs;
+    if (trilliumTimeout <= 0) throw new Error("GTFS sync skipped: deadline exhausted");
     try {
       return await GtfsSyncClient.#fetchZip(GtfsFeedConfig.TRILLIUM_URL, {
         etag: useTrilliumCond ? this.#prevState?.etag : undefined,
         lm: useTrilliumCond ? this.#prevState?.lm : undefined,
         src: GtfsSource.TRILLIUM,
-        timeoutMs,
+        timeoutMs: trilliumTimeout,
       });
     } catch (trilliumErr) {
       if (!this.#apiKey) throw trilliumErr;
+      const rem = remainingMs();
+      if (deadlineMs != null && rem < BoardLimits.MIN_FALLBACK_BUDGET_MS) {
+        throw trilliumErr;
+      }
       const use511Cond = Boolean(this.#hasCached && wpMatches && prevSrc === GtfsSource.SF511);
       const url511 = `${GtfsFeedConfig.SF511_DATAFEED_BASE}&api_key=${encodeURIComponent(this.#apiKey)}`;
       return GtfsSyncClient.#fetchZip(url511, {
         etag: use511Cond ? this.#prevState?.etag : undefined,
         lm: use511Cond ? this.#prevState?.lm : undefined,
         src: GtfsSource.SF511,
-        timeoutMs,
+        timeoutMs: Math.min(timeoutMs, rem),
       });
     }
   }
@@ -134,6 +148,12 @@ export class GtfsSyncClient {
         : { v: StateVersion.V2, st: this.#stationId, try_at: nowSec };
 
     if (gtfsRes?.status !== "fulfilled") {
+      if (gtfsRes?.status === "rejected" && typeof console !== "undefined") {
+        console.warn(
+          "[caltrain] GTFS sync failed:",
+          String(gtfsRes.reason?.message || gtfsRes.reason)
+        );
+      }
       return {
         activeSchedule,
         nextState: backoffState(),
@@ -187,7 +207,13 @@ export class GtfsSyncClient {
               ? GtfsCacheState.WARM
               : GtfsCacheState.STATIC,
         };
-      } catch {
+      } catch (err) {
+        if (typeof console !== "undefined") {
+          console.warn(
+            "[caltrain] GTFS parse failed:",
+            String(/** @type {Error} */ (err)?.message || err)
+          );
+        }
         return {
           activeSchedule,
           nextState: backoffState(),

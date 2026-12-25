@@ -1873,19 +1873,40 @@ test("Route track waypoints: resolution, corridor ordering, auto-SJ on Tamien, e
     { kind: "end", name: "San Francisco", time: "8:30 AM" },
   ]);
 
-  // 6. Changing waypoint config invalidates packed v2 cache and triggers immediate sync
+  // 6. Changing waypoint config preserves valid cached timetable (no --:-- stranding on sync fail)
+  //    while still triggering an immediate GTFS re-sync to fetch new waypoint offsets!
   const baseSec = 1_798_171_200;
   const packedDefault = await packScheduleState(SCHEDULE, { ok_at: baseSec, try_at: baseSec });
   assert.ok(packedDefault?.wp);
-  assert.equal(
-    await unpackScheduleState(packedDefault, "sunnyvale", customWp),
-    null,
-    "Mismatched waypoint signature must invalidate cached v2 state"
+  const unpackedFallback = await unpackScheduleState(packedDefault, "sunnyvale", customWp);
+  assert.ok(
+    unpackedFallback && unpackedFallback.weekday.nb.length >= 30,
+    "Mismatched waypoint signature must preserve valid cached timetable so departures never blank out"
   );
   assert.equal(
     shouldSyncGtfs(packedDefault, baseSec + 30, "20261224", "sunnyvale", true, customWp),
     true,
-    "Changing waypoints must trigger immediate GTFS sync"
+    "Changing waypoints must still trigger immediate GTFS sync"
+  );
+
+  // 7. Per-slot waypoint merging: hiding or editing ONE slot never wipes other Auto slots
+  const hideOne = resolveWaypoints("sunnyvale", { nbStops: ["auto", "auto", "none"] });
+  assert.deepEqual(
+    hideOne.nb.map((s) => s.id),
+    ["mountain_view", "palo_alto"],
+    "Setting slot 3 to none must preserve Auto slots 1 & 2"
+  );
+  const overrideOne = resolveWaypoints("sunnyvale", { nbStops: ["millbrae", "auto", "auto"] });
+  assert.deepEqual(
+    overrideOne.nb.map((s) => s.id),
+    ["palo_alto", "san_mateo", "millbrae"],
+    "Setting slot 1 explicitly must preserve Auto slots 2 & 3 sorted in travel order"
+  );
+  const wrongDirOne = resolveWaypoints("sunnyvale", { nbStops: ["gilroy", "auto", "auto"] });
+  assert.deepEqual(
+    wrongDirOne.nb.map((s) => s.id),
+    ["palo_alto", "san_mateo"],
+    "Wrong-direction pick in slot 1 must be ignored without wiping Auto slots 2 & 3"
   );
 });
 
@@ -2028,6 +2049,189 @@ test("CALTRAIN_STATIONS catalog, resolveStation, and parseWeatherLocation invari
   });
   assert.equal(parseWeatherLocation("999, 999", pa).custom, false);
   assert.equal(parseWeatherLocation("not-coords", pa).custom, false);
+  assert.deepEqual(parseWeatherLocation({ lat: 37.7749, lon: -122.4194 }, pa), {
+    lat: 37.7749,
+    lon: -122.4194,
+    custom: true,
+    fallbackLabel: "37.77, -122.42",
+  });
+  assert.deepEqual(parseWeatherLocation({ latitude: 40.7128, longitude: -74.006 }, pa), {
+    lat: 40.7128,
+    lon: -74.006,
+    custom: true,
+    fallbackLabel: "40.71, -74.01",
+  });
+});
+
+test("Hardening regressions: alert/train XSS sanitization, zip-bomb cap, remaining-hours rain peak, DST hourly lookup, custom TZ date, and observed holidays", async () => {
+  // 1. Alert HTML & control-char stripping
+  const xssAlertRaw = JSON.stringify({
+    Entities: [
+      {
+        Id: "xss",
+        Alert: {
+          ActivePeriods: [],
+          InformedEntities: [{ AgencyId: "CT" }],
+          Effect: 3,
+          HeaderText: {
+            Translations: [
+              {
+                Text: "<script>alert(1)</script>Major delay near\u0007 <b>Palo Alto</b> up to 20 min.",
+                Language: "en",
+              },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  const parsedAlert = parseServiceAlerts(xssAlertRaw, Date.parse("2026-12-25T20:00:00Z"));
+  assert.equal(parsedAlert.active, true);
+  assert.ok(
+    !parsedAlert.text.includes("<"),
+    `Alert must strip HTML tags, got "${parsedAlert.text}"`
+  );
+  assert.ok(!parsedAlert.text.includes("\u0007"), "Alert must strip control characters");
+  assert.match(parsedAlert.text, /Major delay near Palo Alto up to 20 min/);
+
+  // 2. Hostile live 511 train ID sanitization
+  const nowMs = Date.parse("2026-12-24T15:25:00Z");
+  const xssVisitRaw = JSON.stringify({
+    ServiceDelivery: {
+      StopMonitoringDelivery: {
+        MonitoredStopVisit: [
+          {
+            MonitoredVehicleJourney: {
+              LineRef: "Express",
+              FramedVehicleJourneyRef: { DatedVehicleJourneyRef: '507<img src=x>"' },
+              DestinationName: "San Francisco",
+              MonitoredCall: {
+                AimedDepartureTime: "2026-12-24T15:32:00Z",
+                ExpectedDepartureTime: "2026-12-24T15:32:00Z",
+              },
+            },
+          },
+        ],
+      },
+    },
+  });
+  const sanitizedRows = parseStopMonitoring(xssVisitRaw, "nb", nowMs);
+  assert.equal(sanitizedRows.length, 1);
+  assert.ok(!/[<>"']/.test(sanitizedRows[0].train), "Live train ID must strip HTML metacharacters");
+  assert.ok(sanitizedRows[0].train.length <= 12);
+
+  // 3. Zip-bomb protection: reject declared huge uncompSize AND spoofed-header huge stream
+  const { ZipArchive, inflateRawWithLimit } = await import("../../src/gtfs/zip.js");
+  const { deflateRawSync } = await import("node:zlib");
+  const bombZip = makeZipBytes({ "trips.txt": "x".repeat(100) });
+  const dv = new DataView(bombZip.buffer, bombZip.byteOffset, bombZip.byteLength);
+  let cdPos = -1;
+  for (let i = 0; i < bombZip.length - 46; i++) {
+    if (dv.getUint32(i, true) === 0x02014b50) {
+      cdPos = i;
+      break;
+    }
+  }
+  assert.ok(cdPos >= 0);
+  dv.setUint32(cdPos + 24, 30 * 1024 * 1024, true);
+  await assert.rejects(
+    () => new ZipArchive(bombZip).extractFiles(["trips.txt"]),
+    /exceeds decompressed size limit/
+  );
+  const bigComp = new Uint8Array(deflateRawSync(Buffer.alloc(4096, 65)));
+  await assert.rejects(() => inflateRawWithLimit(bigComp, 1024), /exceeds 1024 byte safety limit/);
+
+  // 4. Afternoon rain_peak_label ignores morning rain that already passed
+  const aftParts = getPacificParts(new Date("2026-12-25T12:26:00-08:00"));
+  const morningRainOnly = parseOpenMeteo(
+    {
+      current: { time: "2026-12-25T12:26", temperature_2m: 58, weather_code: 0, is_day: 1 },
+      hourly: {
+        temperature_2m: Array.from({ length: 24 }, (_, h) => 50 + Math.min(10, Math.abs(h - 14))),
+        precipitation_probability: Array.from({ length: 24 }, (_, h) => (h === 6 ? 22 : 0)),
+        weather_code: Array(24).fill(0),
+      },
+      daily: {
+        temperature_2m_max: [60],
+        temperature_2m_min: [49],
+        precipitation_probability_max: [22],
+        sunset: ["2026-12-25T16:56"],
+        sunrise: ["2026-12-25T07:20", "2026-12-26T07:21"],
+      },
+    },
+    aftParts
+  );
+  assert.equal(
+    morningRainOnly.rain_peak_label,
+    "0%",
+    "12:26 PM board must not advertise 6a rain that already passed"
+  );
+  assert.equal(morningRainOnly.spark?.bars.length, 1, "Morning rain bar remains visible on chart");
+
+  // 5. DST spring-forward (23-hour day missing 02:00) aligns hourly.time cleanly without 1h drift
+  const dstHours = [];
+  const dstTemps = [];
+  for (let h = 0; h < 24; h++) {
+    if (h === 2) continue;
+    dstHours.push(`2026-03-08T${String(h).padStart(2, "0")}:00`);
+    dstTemps.push(h === 8 ? 51 : h === 13 ? 67 : h === 19 ? 59 : 55);
+  }
+  const dstWx = parseOpenMeteo(
+    {
+      current: { time: "2026-03-08T10:00", temperature_2m: 58, weather_code: 0, is_day: 1 },
+      hourly: {
+        time: dstHours,
+        temperature_2m: dstTemps,
+        precipitation_probability: Array(dstHours.length).fill(0),
+        weather_code: Array(dstHours.length).fill(0),
+      },
+      daily: {
+        temperature_2m_max: [67],
+        temperature_2m_min: [49],
+        precipitation_probability_max: [0],
+        sunset: ["2026-03-08T19:08"],
+        sunrise: ["2026-03-08T07:28", "2026-03-09T07:27"],
+      },
+    },
+    getPacificParts(new Date("2026-03-08T10:00:00-07:00"))
+  );
+  assert.deepEqual(
+    dstWx.parts.map((p) => p.t),
+    ["51°", "67°", "59°"],
+    "DST 23h hourly.time lookup must align Morning/Midday/Evening without 1-hour shift"
+  );
+
+  // 6. Custom weather_location in another timezone derives date_label from cur.time
+  const tokyoWx = parseOpenMeteo(
+    {
+      current: { time: "2026-12-26T05:26", temperature_2m: 44, weather_code: 0, is_day: 0 },
+      hourly: { temperature_2m: Array(24).fill(45) },
+      daily: {
+        temperature_2m_max: [50],
+        temperature_2m_min: [40],
+        precipitation_probability_max: [0],
+        sunset: ["2026-12-26T16:34"],
+        sunrise: ["2026-12-26T06:48", "2026-12-27T06:48"],
+      },
+    },
+    aftParts
+  );
+  assert.equal(tokyoWx.date_label, "Sat Dec 26");
+
+  // 7. Observed weekday federal holidays
+  const { ClockFormatter } = await import("../../src/board/clock.js");
+  const clk = new ClockFormatter();
+  assert.equal(clk.isCaltrainHoliday(7, 3, "Fri"), true, "Observed Independence Day (Fri Jul 3)");
+  assert.equal(clk.isCaltrainHoliday(7, 5, "Mon"), true, "Observed Independence Day (Mon Jul 5)");
+  assert.equal(clk.isCaltrainHoliday(12, 31, "Fri"), true, "Observed New Year's Day (Fri Dec 31)");
+  assert.equal(clk.isCaltrainHoliday(7, 3, "Thu"), false, "Regular Thu Jul 3 is not a holiday");
+
+  // 8. Weekday-only & weekend-only station empty labels
+  const { directionLabelsForStation } = await import("../../src/config/stations.js");
+  assert.equal(directionLabelsForStation("gilroy", true).nb_empty_label, "Weekdays only");
+  assert.equal(directionLabelsForStation("gilroy", true).sb_empty_label, "Terminus");
+  assert.equal(directionLabelsForStation("broadway", false).nb_empty_label, "Weekends only");
+  assert.equal(directionLabelsForStation("broadway", true).nb_empty_label, "No departures");
 });
 
 test("LIVE Trillium GTFS zip integration test (runs when API_511_KEY or LIVE_GTFS is set)", async (t) => {

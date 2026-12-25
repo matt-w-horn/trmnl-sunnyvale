@@ -2,16 +2,24 @@
 strategy: polling
 no_screen_padding: 'yes'
 dark_mode: 'no'
-static_data: '{}'
+static_data: '{"station":"Sunnyvale","zone":"Zone 3","theme":"dark","source":"schedule","gtfs_cache":"static","status_label":"SCHED · 7:25 AM","nb_dir_label":"↑ San Francisco","sb_dir_label":"↓ San Jose","nb_empty_label":"No departures","sb_empty_label":"No departures","alert":{"active":false,"level":null,"badge":"","text":""},"wx":{"ok":true,"icon":"sun","now":"55°","now_3digit":false,"cond":"Clear","feels_line":"Clear · Feels 53°","date_label":"Thu Dec 24","high":"60°","low":"49°","rain":"86% rain","rain_peak_label":"86% · 5p","rain_warn":true,"sun_line":"Sunset 4:56 PM","sun_short":"4:56p","sun_is_rise":false,"spark":{"path_d":"M 6.00,45.43 C 7.71,45.33 12.83,45.38 16.25,44.81 C 19.67,44.23 23.08,43.45 26.50,41.99 C 29.92,40.53 33.33,38.60 36.75,36.04 C 40.17,33.49 43.58,29.47 47.00,26.65 C 50.42,23.83 53.83,21.28 57.25,19.14 C 60.67,17.00 64.08,15.17 67.50,13.82 C 70.92,12.46 74.33,11.16 77.75,11.00 C 81.17,10.84 84.58,11.83 88.00,12.88 C 91.42,13.92 94.83,15.54 98.25,17.26 C 101.67,18.98 105.08,21.12 108.50,23.21 C 111.92,25.30 115.33,27.75 118.75,29.78 C 122.17,31.82 125.58,33.75 129.00,35.42 C 132.42,37.09 135.83,38.55 139.25,39.80 C 142.67,41.05 146.08,41.99 149.50,42.93 C 152.92,43.87 156.33,44.76 159.75,45.43 C 163.17,46.11 168.29,46.74 170.00,47.00","bars":[{"x":54,"y":46,"h":6},{"x":65,"y":45,"h":7},{"x":75,"y":43,"h":9},{"x":85,"y":39,"h":13},{"x":95,"y":35,"h":17},{"x":106,"y":31,"h":21},{"x":116,"y":27,"h":25},{"x":126,"y":29,"h":23},{"x":136,"y":33,"h":19},{"x":147,"y":41,"h":11},{"x":157,"y":45,"h":7}],"has_rain":true,"now_x":16.3,"now_y":44.8,"ticks":[6,68,129,170],"labels":["6a","12p","6p","10p"]},"parts":[{"lbl":"Morning","t":"50°","icon":"sun","peak":false},{"lbl":"Midday","t":"60°","icon":"rain","peak":true},{"lbl":"Evening","t":"51°","icon":"rain","peak":false}]},"nb":[{"train":"507","type":"express","dep":"7:32","mer":"AM","dep_short":"7:32a","delay":0,"canceled":false,"live":false,"hero_sub":"Express 507 · 50 min","follow_lbl":"Express 507","arr_line":"Arrives 8:22 AM","follow_arr":"8:22a","miss_line":"If missed: SF 8:46 AM (+24 min)","track_stops":[{"kind":"stop","name":"Mountain View","time":"7:36 AM"},{"kind":"stop","name":"Palo Alto","time":"7:43 AM"},{"kind":"stop","name":"San Mateo","time":"7:59 AM"},{"kind":"end","name":"San Francisco","time":"8:22 AM"}]},{"train":"111","type":"local","dep":"7:42","mer":"AM","dep_short":"7:42a","delay":0,"canceled":false,"live":false,"hero_sub":"Local 111 · 64 min","follow_lbl":"Local 111","arr_line":"Arrives 8:46 AM","follow_arr":"8:46a","miss_line":""},{"train":"409","type":"limited","dep":"7:57","mer":"AM","dep_short":"7:57a","delay":0,"canceled":false,"live":false,"hero_sub":"Limited 409 · 56 min","follow_lbl":"Limited 409","arr_line":"Arrives 8:53 AM","follow_arr":"8:53a","miss_line":""},{"train":"113","type":"local","dep":"8:12","mer":"AM","dep_short":"8:12a","delay":0,"canceled":false,"live":false,"hero_sub":"Local 113 · 64 min","follow_lbl":"Local 113","arr_line":"Arrives 9:16 AM","follow_arr":"9:16a","miss_line":""}],"sb":[{"train":"106","type":"local","dep":"7:28","mer":"AM","dep_short":"7:28a","delay":0,"canceled":false,"live":false,"hero_sub":"Local 106 · 14 min","follow_lbl":"Local 106","arr_line":"Arrives 7:42 AM","follow_arr":"7:42a","miss_line":"If missed: SJ 7:58 AM (+16 min)","track_stops":[{"kind":"stop","name":"Lawrence","time":"7:31 AM"},{"kind":"stop","name":"Santa Clara","time":"7:36 AM"},{"kind":"end","name":"San Jose","time":"7:42 AM"}]},{"train":"404","type":"limited","dep":"7:43","mer":"AM","dep_short":"7:43a","delay":0,"canceled":false,"live":false,"hero_sub":"Limited 404 · 15 min","follow_lbl":"Limited 404","arr_line":"Arrives 7:58 AM","follow_arr":"7:58a","miss_line":""},{"train":"108","type":"local","dep":"7:58","mer":"AM","dep_short":"7:58a","delay":0,"canceled":false,"live":false,"hero_sub":"Local 108 · 30 min","follow_lbl":"Local 108","arr_line":"Arrives Tamien 8:28 AM","follow_arr":"8:28a","miss_line":""},{"train":"506","type":"express","dep":"8:09","mer":"AM","dep_short":"8:09a","delay":0,"canceled":false,"live":false,"hero_sub":"Express 506 · 11 min · Nonstop","follow_lbl":"Express 506","arr_line":"Arrives 8:20 AM","follow_arr":"8:20a","miss_line":""}]}'
 polling_verb: get
 framework_version: '3.4.8'
-polling_url: ''
+polling_url: https://trmnl.com/custom_plugin_example_data.json
 polling_headers: ''
 serverless_language: node
 name: Caltrain
-description: Live Caltrain departures, route track, service alerts, and hourly weather sparkline for TRMNL OG (BWRY)
+description: Live Caltrain departures for all 30 stations, vertical route tracks, service alerts, and hourly weather sparkline for TRMNL OG, OG BWRY, and TRMNL X.
 refresh_interval: 10
+refresh_interval_floor: 10
 custom_fields:
+  - keyname: about
+    field_type: author_bio
+    name: About This Plugin
+    category: travel,environment
+    description: Live Northbound & Southbound Caltrain departures for all 30 stations with configurable intermediate route stops, delay/cancellation alerts, automatic GTFS timetable sync, and an hourly weather sparkline.<br/>Works across Full, Half Horizontal, Half Vertical, and Quadrant layouts on TRMNL OG (1-bit), OG BWRY (4-color), and TRMNL X in landscape or portrait.<br/>Live transit data by 511 SF Bay, schedule via Caltrain GTFS, weather by Open-Meteo.
+    github_url: https://github.com/matt-w-horn/trmnl-sunnyvale
+    learn_more_url: https://github.com/matt-w-horn/trmnl-sunnyvale#readme
   - keyname: station
     field_type: select
     name: Caltrain Station
@@ -51,7 +59,7 @@ custom_fields:
   - keyname: theme
     field_type: select
     name: Display Theme
-    description: Purpose-tuned 4-ink BWRY palette (keep native TRMNL Dark Mode set to No).
+    description: Tuned for 4-ink BWRY and monochrome/grayscale TRMNL screens (keep system Dark Mode set to No).
     default: dark
     options:
       - Dark (Matte Black): dark
@@ -67,7 +75,7 @@ custom_fields:
   - keyname: nb_stop_1
     field_type: select
     name: Northbound Stop 1
-    description: Optional intermediate stop on the Northbound route track (Auto defaults to Mountain View, Palo Alto, San Mateo from Sunnyvale).
+    description: Optional intermediate stop on the Northbound route track (Auto picks major hubs north of your station).
     default: auto
     optional: true
     group: Route Stops
@@ -181,7 +189,7 @@ custom_fields:
   - keyname: sb_stop_1
     field_type: select
     name: Southbound Stop 1
-    description: Optional intermediate stop on the Southbound route track (Auto defaults to Lawrence, Santa Clara, plus San Jose on Tamien/Gilroy trains).
+    description: Optional intermediate stop on the Southbound route track (Auto picks major hubs south of your station, plus San Jose on Tamien/Gilroy trains).
     default: auto
     optional: true
     group: Route Stops
@@ -295,7 +303,9 @@ custom_fields:
   - keyname: weather_location
     field_type: lat_lon
     name: Weather Location
-    description: Leave blank to follow your selected Caltrain station, or search any city/ZIP or enter lat,lon.
+    description: Leave blank to follow your selected Caltrain station, or search any city/ZIP or enter coordinates.
+    placeholder: "37.3789, -122.0314"
+    help_text: Weather is cached for 30 minutes via Open-Meteo.
     optional: true
     group: Weather
   - keyname: temp_unit
@@ -310,6 +320,8 @@ custom_fields:
   - keyname: api_key
     field_type: password
     name: 511 SF Bay API Key
-    description: Optional free token from 511.org/open-data/token. Leave blank for offline schedule fallback.
+    description: Optional free token from <a href="https://511.org/open-data/token" target="_blank">511.org/open-data/token</a> for live delays, cancellations, and service alerts.
+    placeholder: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+    help_text: Leave blank to run in schedule-only mode using the official Caltrain GTFS feed.
     optional: true
     group: Live Data

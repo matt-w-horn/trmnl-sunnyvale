@@ -153,57 +153,74 @@ export class WeatherFormatter {
    * @returns {{ sun_line: string, sun_short: string, sun_is_rise: boolean }}
    */
   #resolveSunInfo(cur, daily, nowParts) {
-    const todaySunsetIso = daily.sunset?.[0];
-    const todaySunriseIso = daily.sunrise?.[0];
-    const tomorrowSunriseIso = daily.sunrise?.[1] || todaySunriseIso;
-    const sunsetFmt = this.#clock.formatLocalIsoTime(todaySunsetIso, this.#use24h);
-    const sunsetShort = this.#clock.formatLocalIsoShortTime(todaySunsetIso, this.#use24h);
-    const todaySunriseFmt = this.#clock.formatLocalIsoTime(todaySunriseIso, this.#use24h);
-    const todaySunriseShort = this.#clock.formatLocalIsoShortTime(todaySunriseIso, this.#use24h);
-    const tomorrowSunriseFmt = this.#clock.formatLocalIsoTime(tomorrowSunriseIso, this.#use24h);
-    const tomorrowSunriseShort = this.#clock.formatLocalIsoShortTime(
-      tomorrowSunriseIso,
-      this.#use24h
-    );
-    const sunsetMin = this.#clock.localIsoMinutes(todaySunsetIso);
-    const todaySunriseMin = this.#clock.localIsoMinutes(todaySunriseIso);
-    const wxNowMin = this.#clock.localIsoMinutes(cur.time) ?? nowParts.minOfDay;
+    const fmt = (/** @type {string | undefined} */ iso) => ({
+      full: this.#clock.formatLocalIsoTime(iso, this.#use24h),
+      short: this.#clock.formatLocalIsoShortTime(iso, this.#use24h),
+      min: this.#clock.localIsoMinutes(iso),
+    });
+    const set0 = fmt(daily.sunset?.[0]);
+    const rise0 = fmt(daily.sunrise?.[0]);
+    const rise1 = fmt(daily.sunrise?.[1] || daily.sunrise?.[0]);
+    const nowMin = this.#clock.localIsoMinutes(cur.time) ?? nowParts.minOfDay;
 
-    if (todaySunriseMin != null && wxNowMin < todaySunriseMin && todaySunriseFmt) {
-      return {
-        sun_line: `Sunrise ${todaySunriseFmt}`,
-        sun_short: todaySunriseShort,
-        sun_is_rise: true,
-      };
+    if (rise0.min != null && nowMin < rise0.min && rise0.full) {
+      return { sun_line: `Sunrise ${rise0.full}`, sun_short: rise0.short, sun_is_rise: true };
     }
-    if (sunsetMin != null && wxNowMin > sunsetMin && tomorrowSunriseFmt) {
-      return {
-        sun_line: `Sunrise ${tomorrowSunriseFmt}`,
-        sun_short: tomorrowSunriseShort,
-        sun_is_rise: true,
-      };
+    if (set0.min != null && nowMin > set0.min && rise1.full) {
+      return { sun_line: `Sunrise ${rise1.full}`, sun_short: rise1.short, sun_is_rise: true };
     }
     return {
-      sun_line: sunsetFmt ? `Sunset ${sunsetFmt}` : this.#fallbackLabel,
-      sun_short: sunsetShort || "--:--",
+      sun_line: set0.full ? `Sunset ${set0.full}` : this.#fallbackLabel,
+      sun_short: set0.short || "--:--",
       sun_is_rise: false,
     };
   }
 
   /**
+   * Maps today's local hour (0..23) to its index in Open-Meteo's `hourly` arrays using
+   * `hourly.time` ("YYYY-MM-DDTHH:MM") when present so 23h/25h DST days never drift by 1 hour.
+   * Falls back to direct index `h` when minimal fixtures omit `hourly.time`.
    * @param {any} hourly
+   * @param {any} cur
+   * @param {PacificParts} nowParts
+   * @returns {(hour: number) => number}
+   */
+  static #buildHourLookup(hourly, cur, nowParts) {
+    const times = hourly?.time;
+    if (!Array.isArray(times) || times.length === 0) return (h) => h;
+    const curDate = String(cur?.time || "").match(/^(\d{4}-\d{2}-\d{2})/)?.[1];
+    const todayPrefix =
+      curDate ||
+      `${nowParts.year}-${String(nowParts.month).padStart(2, "0")}-${String(nowParts.day).padStart(2, "0")}`;
+    /** @type {Map<number, number>} */
+    const byHour = new Map();
+    for (let i = 0; i < times.length; i++) {
+      const s = String(times[i] || "");
+      if (!s.startsWith(`${todayPrefix}T`)) continue;
+      const h = Number(s.slice(11, 13));
+      if (Number.isInteger(h) && h >= 0 && h <= 23 && !byHour.has(h)) byHour.set(h, i);
+    }
+    if (byHour.size === 0) return (h) => h;
+    return (h) => byHour.get(h) ?? -1;
+  }
+
+  /**
+   * @param {any} hourly
+   * @param {(hour: number) => number} hourIdx
    * @returns {DaypartRow[]}
    */
-  static #buildDayparts(hourly) {
+  static #buildDayparts(hourly, hourIdx) {
     const temps = hourly.temperature_2m || [];
     const codes = hourly.weather_code || [];
     const rains = hourly.precipitation_probability || [];
     const rawParts = DAYPARTS.map(({ lbl, hour }) => {
-      const val = Number(temps[hour]);
-      const rainPct = Number(rains[hour]);
+      const idx = hourIdx(hour);
+      const val = idx >= 0 ? Number(temps[idx]) : Number.NaN;
+      const rainPct = idx >= 0 ? Number(rains[idx]) : Number.NaN;
+      const code = idx >= 0 ? codes[idx] : undefined;
       const icon =
-        codes[hour] != null || Number.isFinite(rainPct)
-          ? WeatherFormatter.#mapMiniIcon(codes[hour], rainPct)
+        code != null || Number.isFinite(rainPct)
+          ? WeatherFormatter.#mapMiniIcon(code, rainPct)
           : MiniWeatherIcon.CLOUD;
       return { lbl, val, icon };
     });
@@ -219,36 +236,46 @@ export class WeatherFormatter {
   /**
    * Precomputes the 6a-10p Catmull-Rom temperature curve, pixel-snapped olive rain bars,
    * and current-hour marker for zero-JS SVG rendering in TRMNL Liquid.
+   * Rain peak label considers remaining hours (h >= nowHour) so afternoon boards never
+   * advertise morning rain that has already passed.
    * @param {any} hourly
    * @param {any} cur
    * @param {PacificParts} nowParts
-   * @returns {{ spark: WeatherSparkline | null, peakPct: number | null, peakHour: number | null }}
+   * @param {(hour: number) => number} hourIdx
+   * @returns {{ spark: WeatherSparkline | null, peakPct: number | null, remPeakPct: number | null, remPeakHour: number | null }}
    */
-  #buildSparkline(hourly, cur, nowParts) {
+  #buildSparkline(hourly, cur, nowParts, hourIdx) {
     const tempsRaw = hourly.temperature_2m || [];
     const rainsRaw = hourly.precipitation_probability || [];
     const startH = SparklineSpec.START_HOUR;
     const endH = SparklineSpec.END_HOUR;
     const count = endH - startH + 1;
+    const wxNowMin = this.#clock.localIsoMinutes(cur.time) ?? nowParts.minOfDay;
+    const nowHour = Math.floor(wxNowMin / 60);
 
     /** @type {number[]} */
     const temps = [];
     /** @type {number[]} */
     const rains = [];
     let peakPct = -1;
+    let remPeakPct = -1;
     /** @type {number | null} */
-    let peakHour = null;
+    let remPeakHour = null;
 
     for (let h = startH; h <= endH; h++) {
-      const t = Number(tempsRaw[h]);
-      if (!Number.isFinite(t)) return { spark: null, peakPct: null, peakHour: null };
+      const idx = hourIdx(h);
+      const t = idx >= 0 ? Number(tempsRaw[idx]) : Number.NaN;
+      if (!Number.isFinite(t)) {
+        return { spark: null, peakPct: null, remPeakPct: null, remPeakHour: null };
+      }
       temps.push(t);
-      const r = Number(rainsRaw[h]);
+      const r = idx >= 0 ? Number(rainsRaw[idx]) : Number.NaN;
       const rClean = Number.isFinite(r) ? Math.max(0, Math.min(100, Math.round(r))) : 0;
       rains.push(rClean);
-      if (rClean > peakPct) {
-        peakPct = rClean;
-        peakHour = h;
+      if (rClean > peakPct) peakPct = rClean;
+      if (h >= nowHour && rClean > remPeakPct) {
+        remPeakPct = rClean;
+        remPeakHour = h;
       }
     }
 
@@ -273,8 +300,6 @@ export class WeatherFormatter {
       }
     }
 
-    const wxNowMin = this.#clock.localIsoMinutes(cur.time) ?? nowParts.minOfDay;
-    const nowHour = Math.floor(wxNowMin / 60);
     const nowIdx = Math.max(0, Math.min(count - 1, nowHour - startH));
     const ticks = SparklineSpec.TICK_INDICES.map((idx) => Math.round(pts[idx][0]));
     const labels = SparklineSpec.TICK_INDICES.map((idx) =>
@@ -292,7 +317,8 @@ export class WeatherFormatter {
         labels,
       },
       peakPct: peakPct >= 0 ? peakPct : null,
-      peakHour,
+      remPeakPct: remPeakPct >= 0 ? remPeakPct : null,
+      remPeakHour,
     };
   }
 
@@ -324,14 +350,24 @@ export class WeatherFormatter {
       Number.isFinite(daily.precipitation_probability_max[0])
         ? Math.round(daily.precipitation_probability_max[0])
         : 0;
-    const { spark, peakPct, peakHour } = this.#buildSparkline(hourly, cur, nowParts);
+    const hourIdx = WeatherFormatter.#buildHourLookup(hourly, cur, nowParts);
+    const { spark, peakPct, remPeakPct, remPeakHour } = this.#buildSparkline(
+      hourly,
+      cur,
+      nowParts,
+      hourIdx
+    );
     const effectiveRainPct = peakPct != null ? Math.max(dailyRainPct, peakPct) : dailyRainPct;
     const rainPeakLabel =
-      peakPct != null && peakPct >= SparklineSpec.RAIN_BAR_MIN_PCT && peakHour != null
-        ? `${peakPct}% · ${this.#clock.formatCompactHour(peakHour, this.#use24h)}`
-        : `${dailyRainPct}%`;
+      remPeakPct != null && remPeakPct >= SparklineSpec.RAIN_BAR_MIN_PCT && remPeakHour != null
+        ? `${remPeakPct}% · ${this.#clock.formatCompactHour(remPeakHour, this.#use24h)}`
+        : remPeakPct != null
+          ? `${remPeakPct}%`
+          : `${dailyRainPct}%`;
 
     const sun = this.#resolveSunInfo(cur, daily, nowParts);
+    const dateLabel =
+      this.#clock.formatDateFromIso(cur.time) || this.#clock.formatShortDate(nowParts);
 
     return {
       ok: true,
@@ -340,7 +376,7 @@ export class WeatherFormatter {
       now_3digit: nowTemp.length >= 4,
       cond: mapped.cond,
       feels_line: feelsLine,
-      date_label: this.#clock.formatShortDate(nowParts),
+      date_label: dateLabel,
       high: fmtTemp(daily.temperature_2m_max?.[0]),
       low: fmtTemp(daily.temperature_2m_min?.[0]),
       rain: `${dailyRainPct}% rain`,
@@ -350,7 +386,55 @@ export class WeatherFormatter {
       sun_short: sun.sun_short,
       sun_is_rise: sun.sun_is_rise,
       spark,
-      parts: WeatherFormatter.#buildDayparts(hourly),
+      parts: WeatherFormatter.#buildDayparts(hourly, hourIdx),
     };
+  }
+
+  /**
+   * Prunes raw Open-Meteo JSON to today's compact fields (~320B) for trmnl_state.wx caching,
+   * reusing parse() directly on cache hits so live now_x/now_y and remaining rain stay current.
+   * @param {string | Record<string, any>} rawInput
+   * @param {PacificParts} nowParts
+   * @returns {Record<string, any> | null}
+   */
+  static compactRaw(rawInput, nowParts) {
+    try {
+      const data = typeof rawInput === "string" ? JSON.parse(rawInput) : rawInput;
+      const { current: cur = {}, daily = {}, hourly = {} } = data || {};
+      const hi = WeatherFormatter.#buildHourLookup(hourly, cur, nowParts);
+      const slice = (
+        /** @type {any[]} */ arr,
+        /** @type {number} */ scale,
+        /** @type {any} */ def
+      ) =>
+        Array.from({ length: 24 }, (_, h) => {
+          if (h < SparklineSpec.START_HOUR || h > SparklineSpec.END_HOUR) return def;
+          const v = hi(h) >= 0 ? Number(arr?.[hi(h)]) : Number.NaN;
+          return Number.isFinite(v) ? Math.round(v * scale) / scale : def;
+        });
+      return {
+        current: {
+          temperature_2m: cur.temperature_2m ?? null,
+          apparent_temperature: cur.apparent_temperature ?? null,
+          weather_code: cur.weather_code ?? null,
+          is_day: cur.is_day ?? 1,
+          time: String(cur.time || ""),
+        },
+        daily: {
+          temperature_2m_max: [daily.temperature_2m_max?.[0] ?? null],
+          temperature_2m_min: [daily.temperature_2m_min?.[0] ?? null],
+          precipitation_probability_max: [daily.precipitation_probability_max?.[0] ?? 0],
+          sunrise: [daily.sunrise?.[0] || "", daily.sunrise?.[1] || ""],
+          sunset: [daily.sunset?.[0] || ""],
+        },
+        hourly: {
+          temperature_2m: slice(hourly.temperature_2m, 10, null),
+          precipitation_probability: slice(hourly.precipitation_probability, 1, 0),
+          weather_code: slice(hourly.weather_code, 1, null),
+        },
+      };
+    } catch {
+      return null;
+    }
   }
 }

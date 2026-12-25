@@ -350,8 +350,13 @@ test("Worker buildBoardPayload and Serverless transform.js produce identical out
   );
 });
 
-test("caltrain-minimal-focus full.liquid references only real transform.js fields and enforces zero-aliasing & visual invariants", async () => {
-  const liquid = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/full.liquid"), "utf8");
+test("caltrain-minimal-focus shared.liquid + full.liquid reference only real transform.js fields and enforce zero-aliasing & visual invariants", async () => {
+  const shared = fs.readFileSync(
+    path.join(ROOT, "caltrain-minimal-focus/src/shared.liquid"),
+    "utf8"
+  );
+  const full = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/full.liquid"), "utf8");
+  const liquid = `${shared}\n${full}`;
   const ctx = loadTransformSandbox("caltrain-minimal-focus/src/transform.js", async () => {
     throw new Error("offline");
   });
@@ -434,64 +439,59 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
   assert.match(sample.nb[1].follow_arr, /^\d{1,2}:\d{2}[ap]$/);
 
   // Guard against broken font fallbacks (TRMNL Framework 3.4 ships "Inter Variable", "TRMNL21", "TRMNL16", "TRMNL12")
-  assert.ok(
-    !liquid.includes("Inter Display"),
-    "full.liquid must not declare missing Inter Display"
-  );
-  assert.ok(liquid.includes('"Inter Variable"'), 'full.liquid must reference "Inter Variable"');
-  assert.ok(liquid.includes('"TRMNL21"'), 'full.liquid must reference "TRMNL21"');
-  assert.ok(liquid.includes('"TRMNL16"'), 'full.liquid must reference "TRMNL16"');
-  assert.ok(liquid.includes('"TRMNL12"'), 'full.liquid must reference "TRMNL12"');
+  assert.ok(!liquid.includes("Inter Display"), "Markup must not declare missing Inter Display");
+  assert.ok(liquid.includes('"Inter Variable"'), 'Markup must reference "Inter Variable"');
+  assert.ok(liquid.includes('"TRMNL21"'), 'Markup must reference "TRMNL21"');
+  assert.ok(liquid.includes('"TRMNL16"'), 'Markup must reference "TRMNL16"');
+  assert.ok(liquid.includes('"TRMNL12"'), 'Markup must reference "TRMNL12"');
 
-  // Final approved layout, aliasing, and 4-ink BWRY anti-regression guards:
-  // 1. Even 48px header height (prevents 0.5px vertical drift on Zone pill & status pills)
+  // Final approved OG BWRY layout, aliasing, and 4-ink anti-regression guards:
   assert.match(liquid, /\.mf-top\s*\{[^}]*height:\s*48px;/s, ".mf-top must be even 48px height");
-  // 2. Symmetric 14px vertical divider gutters (176 | 30 | 258 | 30 | 258 = 752px with 24px outer padding)
   assert.match(
     liquid,
-    /\.mf-main\s*\{[^}]*width:\s*752px;[^}]*grid-template-columns:\s*176px 30px 258px 30px 258px;/s,
-    ".mf-main must use symmetric 176/30/258/30/258 grid"
+    /\.mf-main\s*\{[^}]*grid-template-columns:\s*176px 30px 258px 30px 258px;/s,
+    ".mf-main must use symmetric 176/30/258/30/258 grid on OG landscape"
   );
   assert.match(
     liquid,
     /\.mf-vdiv::after\s*\{[^}]*left:\s*14px;[^}]*width:\s*2px;[^}]*background:\s*#FFFFFF;/s,
     ".mf-vdiv::after must be centered solid 2px #FFFFFF"
   );
-  // 3. Stippled Platinum Zone pill preserved
   assert.match(
     liquid,
     /\.mf-zone-pill\s*\{[^}]*background-image:\s*url\("data:image\/png;base64,[^"]+"\);[^}]*image-rendering:\s*pixelated;/s,
     ".mf-zone-pill must use pixelated 2x2 Platinum stipple background"
   );
-  // 4. Adaptive 2x2 Olive rain patterns (50Y/25B/25W Dark + 50Y/50B Light) + centered graph panel
-  assert.ok(liquid.includes('id="pat-olive-dark"'), "full.liquid must define pat-olive-dark");
-  assert.ok(liquid.includes('id="pat-olive-light"'), "full.liquid must define pat-olive-light");
+  assert.ok(liquid.includes('id="ctmf-olive-dark"'), "shared.liquid must define ctmf-olive-dark");
+  assert.ok(liquid.includes('id="ctmf-olive-light"'), "shared.liquid must define ctmf-olive-light");
   assert.match(
     liquid,
     /\.mf-wx-mid-wrap\s*\{[^}]*justify-content:\s*center;[^}]*border-top:\s*2px solid #FFFFFF;[^}]*border-bottom:\s*2px solid #FFFFFF;/s,
     ".mf-wx-mid-wrap must vertically center the sparkline between two 2px rules"
   );
-  // 5. 3-digit temperature scaling class prevents H/L clipping on 100F+ or -10C days
   assert.match(
     liquid,
     /\.mf-wx-big--3\s*\{[^}]*font-size:\s*56px;/s,
     ".mf-wx-big--3 must scale down 3-digit temperatures cleanly"
   );
-  // 6. White numerals with black border (paint-order:stroke fill) on Orange Limited 4 and Champagne Local 1
+  assert.match(
+    shared,
+    /\.mf-badge-num-stroke\s*\{[^}]*paint-order:\s*stroke fill;/s,
+    "Limited 4 and Local 1 badge numerals must use paint-order: stroke fill"
+  );
   const borderedBadgeMatches =
-    liquid.match(/paint-order:stroke fill" stroke="#000000" stroke-width="4\.5"/g) || [];
+    shared.match(/class="mf-badge-num-stroke[^"]*"[^>]*stroke="#000000" stroke-width="4\.5"/g) ||
+    [];
   assert.equal(
     borderedBadgeMatches.length,
-    4,
-    "Both NB & SB Limited 4 and Champagne Local 1 badges (4 total) must use white-with-black-border numerals"
+    2,
+    "DRY ctmf_badge partial must style Limited 4 and Local 1 with white-on-black-border numerals"
   );
-  // 7. Fixed 36px direction header keeps overnight / empty columns horizontally aligned
   assert.match(
     liquid,
     /\.mf-dir-row\s*\{[^}]*height:\s*36px;/s,
     ".mf-dir-row must have fixed 36px height"
   );
-  // 8. Fixed integer hero time widths lock TRMNL16 AM/PM onto exact integer x (0 AA pixels)
   assert.match(
     liquid,
     /\.mf-t-big--4\s*\{\s*width:\s*158px;\s*\}/,
@@ -502,43 +502,40 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
     /\.mf-t-big--5\s*\{\s*width:\s*202px;\s*\}/,
     "Missing integer .mf-t-big--5 width"
   );
-  // 9. Crisp 1-bit TRMNL12 Bold on follow-up times (zero AA on yellow pills)
   assert.match(
     liquid,
     /\.mf-item-t\s*\{[^}]*font-family:\s*"TRMNL12"[^}]*-webkit-font-smoothing:\s*none;/s,
     ".mf-item-t must use 1-bit TRMNL12 Bold"
   );
-  // 10. Crisp 14x14 crispEdges pixel-snapped follow-up markers (6 total, zero half-pixel AA bleed!)
   const marker14Matches =
-    liquid.match(/width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges"/g) || [];
+    shared.match(/width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges"/g) || [];
   assert.equal(
     marker14Matches.length,
-    6,
-    "Follow-up rows must use 14x14 crispEdges pixel-snapped markers (3 tiers x 2 columns)"
+    3,
+    "DRY ctmf_mini_badge partial must define all 3 crispEdges 14x14 markers"
   );
-  // 11. Crisp 11x10 crispEdges arrival-stop icon in follow-up rows (2 total)
-  const arrIconMatches = liquid.match(/viewBox="0 0 11 10" shape-rendering="crispEdges"/g) || [];
-  assert.equal(
-    arrIconMatches.length,
-    2,
-    "11x10 crispEdges arrival-stop icon must appear on NB & SB follow-up rows (2 total)"
+  assert.ok(
+    shared.includes('viewBox="0 0 11 10" shape-rendering="crispEdges"'),
+    "DRY ctmf_train_col partial must use 11x10 crispEdges arrival-stop icon"
   );
-  // 12. Crisp 14x18 crispEdges vertical route track segments (2 total: NB & SB)
-  const trackMatches = liquid.match(/viewBox="0 0 14 18" shape-rendering="crispEdges"/g) || [];
-  assert.equal(
-    trackMatches.length,
-    2,
-    "14x18 crispEdges vertical route track SVG must appear on NB & SB columns (2 total)"
+  assert.ok(
+    shared.includes('viewBox="0 0 14 18" shape-rendering="crispEdges"'),
+    "DRY ctmf_train_col partial must use 14x18 crispEdges vertical route track SVG"
+  );
+  assert.ok(
+    full.includes('render "ctmf_train_col", dir: "nb"') &&
+      full.includes('render "ctmf_train_col", dir: "sb"'),
+    "full.liquid must render NB and SB via DRY ctmf_train_col partial"
   );
 
-  // Every weather icon emitted by transform.js is explicitly handled (or rendered by the sun else branch)
+  // Every weather icon emitted by transform.js is explicitly handled in ctmf_wx_icon
   for (const icon of ["rain", "partly_cloudy", "cloudy", "fog", "moon"]) {
     assert.ok(
-      liquid.includes(`wx.icon == "${icon}"`),
-      `full.liquid missing explicit SVG branch for wx.icon == "${icon}"`
+      shared.includes(`icon == "${icon}"`),
+      `shared.liquid missing explicit SVG branch for icon == "${icon}"`
     );
   }
-  assert.match(liquid, /\{%\s*else\s*%\}/, "full.liquid missing default sun SVG branch");
+  assert.match(shared, /\{%\s*else\s*%\}/, "shared.liquid missing default sun SVG branch");
 });
 
 test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, warm cache, 304 ETag, corrupt rollback, and pre-polled weather", async () => {
@@ -1114,97 +1111,345 @@ test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATION
     );
   }
 
-  const liquid = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/full.liquid"), "utf8");
+  const shared = fs.readFileSync(
+    path.join(ROOT, "caltrain-minimal-focus/src/shared.liquid"),
+    "utf8"
+  );
+  const full = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/full.liquid"), "utf8");
+  const liquid = `${shared}\n${full}`;
   assert.match(
     liquid,
     /\.mf-root--light\s+\.mf-yel\s*\{[^}]*background:\s*#FFFF00[^}]*color:\s*#000000/i,
     "Light mode .mf-yel must render black text on yellow background (never yellow text on white)"
   );
-  assert.match(liquid, /\{\{\s*nb_dir_label\b/, "NB column must render dynamic nb_dir_label");
-  assert.match(liquid, /\{\{\s*sb_dir_label\b/, "SB column must render dynamic sb_dir_label");
-  assert.match(liquid, /\{%\s*if\s+nb0\s*%\}/, "NB badge/subtitle must guard nil nb0");
-  assert.match(liquid, /\{%\s*if\s+sb0\s*%\}/, "SB badge/subtitle must guard nil sb0");
-  assert.match(liquid, /\{%\s*if\s+nb\.size\s*>\s*1\s*%\}/, "Empty NB .mf-follow must be hidden");
-  assert.match(liquid, /\{%\s*if\s+sb\.size\s*>\s*1\s*%\}/, "Empty SB .mf-follow must be hidden");
+  assert.match(full, /dir_label:\s*nb_dir_label\b/, "NB column must pass dynamic nb_dir_label");
+  assert.match(full, /dir_label:\s*sb_dir_label\b/, "SB column must pass dynamic sb_dir_label");
+  assert.match(shared, /\{%\s*if\s+hero\s*%\}/, "Train column partial must guard nil hero");
+  assert.match(shared, /\{%\s*if\s+rows\.size\s*>\s*1\s*%\}/, "Empty .mf-follow must be hidden");
   assert.match(
-    liquid,
+    shared,
     /\.mf-alert-bar\s*\{[^}]*display:\s*block;[^}]*text-overflow:\s*ellipsis;/s,
     ".mf-alert-bar must use display: block so text-overflow: ellipsis works"
   );
   assert.match(
-    liquid,
+    shared,
     /\.mf-wx-sub\s*\{[^}]*text-overflow:\s*ellipsis;/s,
     ".mf-wx-sub must truncate long weather descriptions cleanly"
   );
   assert.match(
-    liquid,
+    shared,
     /\.mf-stop-name\s*\{[^}]*text-overflow:\s*ellipsis;/s,
     ".mf-stop-name must truncate long station names cleanly"
   );
 });
 
-test("All Liquid full.liquid templates have balanced tags, strict 4-ink BWRY hex palette, and no bare red text", () => {
-  for (const dir of PLUGIN_DIRS) {
-    const filePath = path.join(ROOT, dir, "src/full.liquid");
-    const content = fs.readFileSync(filePath, "utf8");
+test("TRMNL Recipe Publishing Checklist: all 5 templates (shared + 4 views), escaping, zero inline styles, responsive/grayscale CSS, and settings.yml", () => {
+  const dir = "caltrain-minimal-focus";
+  const allViews = [
+    "shared.liquid",
+    "full.liquid",
+    "half_horizontal.liquid",
+    "half_vertical.liquid",
+    "quadrant.liquid",
+  ];
+  const SAFE_RAW_EXPRS = new Set([
+    "fg",
+    "bg",
+    "rail_col",
+    "t_ic_col",
+    "olive_pat",
+    "olive_cap",
+    "sun_dome",
+    "ic_sz",
+    "dir",
+    "b.x",
+    "b.y",
+    "b.h",
+    "tx",
+    "wx.spark.now_x",
+    "wx.spark.now_y",
+    "size | default: 36",
+    "cls | default: 'mf-svg'",
+    "wx.now",
+  ]);
 
-    // 1. Balanced {% if %} / {% endif %} and {% for %} / {% endfor %}
-    const ifs = (content.match(/\{%-?\s*if\b/g) || []).length;
-    const endifs = (content.match(/\{%-?\s*endif\b/g) || []).length;
-    assert.equal(
-      ifs,
-      endifs,
-      `${dir}/src/full.liquid has unbalanced if/endif (${ifs} vs ${endifs})`
+  for (const name of allViews) {
+    const content = fs.readFileSync(path.join(ROOT, dir, "src", name), "utf8");
+    assert.ok(content.trim().length > 200, `${name} must be implemented (non-stub)`);
+    assert.ok(!content.includes("My Plugin"), `${name} must not contain default My Plugin stub`);
+    assert.ok(
+      !/\bstyle\s*=\s*["']/i.test(content),
+      `${name} must contain zero inline style= attributes`
     );
+    assert.ok(!/api_key/i.test(content), `${name} must never reference api_key`);
 
-    const fors = (content.match(/\{%-?\s*for\b/g) || []).length;
-    const endfors = (content.match(/\{%-?\s*endfor\b/g) || []).length;
-    assert.equal(
-      fors,
-      endfors,
-      `${dir}/src/full.liquid has unbalanced for/endfor (${fors} vs ${endfors})`
-    );
-
-    // 2. Strict 4-ink BWRY hex palette enforcement
-    const hexes = content.match(/#[0-9a-fA-F]{6}\b/g) || [];
-    for (const h of hexes) {
-      assert.ok(
-        ALLOWED_BWRY_HEX.has(h.toUpperCase()),
-        `${dir}/src/full.liquid uses non-BWRY color ${h}`
+    // Balanced Liquid block tags
+    for (const [open, close] of [
+      ["if", "endif"],
+      ["for", "endfor"],
+      ["unless", "endunless"],
+      ["template", "endtemplate"],
+      ["capture", "endcapture"],
+    ]) {
+      const nOpen = (content.match(new RegExp(`\\{%-?\\s*${open}\\b`, "g")) || []).length;
+      const nClose = (content.match(new RegExp(`\\{%-?\\s*${close}\\b`, "g")) || []).length;
+      assert.equal(
+        nOpen,
+        nClose,
+        `${name} has unbalanced ${open}/${close} (${nOpen} vs ${nClose})`
       );
     }
 
-    // 3. Hardware legibility guard: never use bare #FF0000 text on dark BWRY e-ink
-    assert.ok(
-      !/\bcolor:\s*#FF0000\b/i.test(content),
-      `${dir}/src/full.liquid must not use bare red CSS text color (#FF0000)`
-    );
+    // Strict 4-ink BWRY hex palette & no bare red text
+    for (const h of content.match(/#[0-9a-fA-F]{6}\b/g) || []) {
+      assert.ok(ALLOWED_BWRY_HEX.has(h.toUpperCase()), `${name} uses non-BWRY hex ${h}`);
+    }
+    assert.ok(!/\bcolor:\s*#FF0000\b/i.test(content), `${name} must not use bare red text`);
     assert.ok(
       !/<text\b[^>]*\bfill=["']#FF0000["']/i.test(content),
-      `${dir}/src/full.liquid must not use bare red SVG <text> fill (#FF0000)`
+      `${name} must not use bare red SVG text fill`
     );
 
-    // 4. No accidental secret leakage in markup
-    assert.ok(!/api_key/i.test(content), `${dir}/src/full.liquid must not reference api_key`);
+    // XSS protection: every interpolated {{ ... }} text expression must use | escape
+    for (const m of content.matchAll(/\{\{\s*([^}]+?)\s*\}\}/g)) {
+      const expr = m[1].trim();
+      if (SAFE_RAW_EXPRS.has(expr)) continue;
+      assert.ok(
+        /\|\s*escape\b/.test(expr),
+        `${name} has unescaped Liquid output "{{ ${expr} }}" — add | escape`
+      );
+    }
   }
+
+  // Unique ctmf- SVG pattern IDs, safe source == "live" check, responsive & grayscale CSS
+  const shared = fs.readFileSync(path.join(ROOT, dir, "src/shared.liquid"), "utf8");
+  for (const m of shared.matchAll(/<pattern\s+id="([^"]+)"/g)) {
+    assert.match(m[1], /^ctmf-/, `SVG pattern id "${m[1]}" must use unique ctmf- prefix`);
+  }
+  assert.match(
+    shared,
+    /\{%\s*elsif\s+source\s*==\s*"live"\s*%\}/,
+    "ctmf_status must require explicit source == 'live' (never fake Live when source is nil)"
+  );
+  assert.ok(shared.includes(".screen--lg"), "shared.liquid must style TRMNL X (.screen--lg)");
+  assert.ok(shared.includes(".screen--portrait"), "shared.liquid must support portrait layout");
+  assert.ok(
+    shared.includes(
+      ':is(.screen--1bit, .screen--2bit, .screen--4bit):not([class*="screen--color-"])'
+    ),
+    "shared.liquid must adapt 1-bit/2-bit/4-bit grayscale screens without touching color panels"
+  );
+  assert.ok(!shared.includes("800px !important"), "Must not hardcode 800px !important canvas");
+  assert.match(
+    shared,
+    /for st in hero\.track_stops limit:\s*4/,
+    "track_stops loop must be bounded"
+  );
+
+  const full = fs.readFileSync(path.join(ROOT, dir, "src/full.liquid"), "utf8");
+  assert.match(full, /for p in wx\.parts limit:\s*3/, "wx.parts loop must be bounded");
+
+  // Sibling .title_bar rule on all 3 mashup views
+  for (const mash of ["half_horizontal.liquid", "half_vertical.liquid", "quadrant.liquid"]) {
+    const content = fs.readFileSync(path.join(ROOT, dir, "src", mash), "utf8");
+    const layoutClose = content.lastIndexOf("</div>");
+    const titleBarRender = content.indexOf('render "ctmf_title_bar"');
+    assert.ok(
+      titleBarRender > layoutClose,
+      `${mash} must render sibling ctmf_title_bar outside .layout`
+    );
+  }
+
+  // settings.yml publishing checklist
+  const yml = fs.readFileSync(path.join(ROOT, dir, "src/settings.yml"), "utf8");
+  assert.match(yml, /^strategy:\s+polling\b/m);
+  assert.match(yml, /^no_screen_padding:\s+['"]?yes['"]?/m);
+  assert.match(yml, /^polling_url:\s+https:\/\/trmnl\.com\/custom_plugin_example_data\.json\b/m);
+  assert.match(yml, /^refresh_interval:\s+10\b/m);
+  assert.match(yml, /^refresh_interval_floor:\s+10\b/m);
+  assert.match(yml, /field_type:\s+author_bio\b/);
+  assert.match(yml, /category:\s+travel,environment\b/);
+  assert.match(yml, /github_url:\s+https:\/\/github\.com\//);
+  assert.match(yml, /<a href="https:\/\/511\.org\/open-data\/token"/);
+  assert.match(yml, /placeholder:\s+xxxxxxxx-/);
+  assert.ok(!/optional:\s*false\b/.test(yml), "settings.yml must omit redundant optional: false");
+
+  // static_data must parse as realistic, zero-PII JSON matching the board schema
+  const sdMatch = yml.match(/^static_data:\s+'(.+)'$/m);
+  assert.ok(sdMatch, "settings.yml must define single-quoted realistic static_data JSON");
+  const sd = JSON.parse(sdMatch[1]);
+  assert.equal(sd.source, "schedule");
+  assert.equal(sd.nb.length, 4);
+  assert.equal(sd.sb.length, 4);
+  assert.equal(sd.wx.ok, true);
+  assert.ok(!/api_key/i.test(sdMatch[1]), "static_data must never contain api_key");
 });
 
-test("All plugin settings.yml files define required TRMNL fields and no_screen_padding", () => {
-  for (const dir of PLUGIN_DIRS) {
-    const yml = fs.readFileSync(path.join(ROOT, dir, "src/settings.yml"), "utf8");
-    assert.match(yml, /^strategy:\s+\w+/m, `${dir}/src/settings.yml missing strategy`);
-    assert.match(
-      yml,
-      /^no_screen_padding:\s+['"]?yes['"]?/m,
-      `${dir}/src/settings.yml must set no_screen_padding: yes`
-    );
-    assert.match(yml, /^name:\s+.+/m, `${dir}/src/settings.yml missing name`);
-    assert.match(
-      yml,
-      /^refresh_interval:\s+\d+/m,
-      `${dir}/src/settings.yml missing refresh_interval`
-    );
-  }
+test("Production hardening in transform.js: Open-Meteo cache & 429 backoff, 511 401/429 backoff & key-change reset, timestamp_utc, waypoint outage resilience, and secret-free warnings", async () => {
+  const fixedIso = "2026-12-24T15:25:00Z"; // 7:25 AM PST Thu
+  const mockWxJson = JSON.stringify({
+    current: {
+      time: "2026-12-24T07:25",
+      temperature_2m: 56,
+      apparent_temperature: 54,
+      weather_code: 0,
+      is_day: 1,
+    },
+    hourly: {
+      temperature_2m: Array.from({ length: 24 }, (_, h) => 50 + (h % 10)),
+      precipitation_probability: Array.from({ length: 24 }, (_, h) => (h === 17 ? 50 : 0)),
+      weather_code: Array(24).fill(0),
+    },
+    daily: {
+      temperature_2m_max: [64],
+      temperature_2m_min: [48],
+      precipitation_probability_max: [50],
+      sunset: ["2026-12-24T16:56"],
+      sunrise: ["2026-12-24T07:20", "2026-12-25T07:21"],
+    },
+  });
+
+  // 1. Open-Meteo caching: first run fetches weather and caches it; run +10m makes ZERO Open-Meteo calls
+  let wxHits = 0;
+  const warnings = [];
+  const loadWithWarn = (mockFetch, iso) => {
+    const ctx = loadTransformSandbox("caltrain-minimal-focus/src/transform.js", mockFetch, {
+      fixedIso: iso,
+    });
+    ctx.console = { warn: (...a) => warnings.push(a.join(" ")) };
+    return ctx;
+  };
+  const ctx1 = loadWithWarn(async (url) => {
+    if (String(url).includes("open-meteo.com")) {
+      wxHits += 1;
+      return new Response(mockWxJson, { status: 200 });
+    }
+    return new Response("offline", { status: 503 });
+  }, fixedIso);
+  const r1 = JSON.parse(JSON.stringify(await ctx1.run({ trmnl: { state: {} } })));
+  assert.equal(wxHits, 1);
+  assert.equal(r1.wx.ok, true);
+  assert.equal(r1.status_label, "SCHED · 7:25 AM", "Blank api_key shows calm SCHED status");
+  assert.ok(r1.trmnl_state?.wx?.r, "Weather cache must be stored in trmnl_state.wx");
+
+  // Run +10 min: weather cache hit (0 Open-Meteo fetches) AND timestamp_utc overrides clock!
+  const tsPlus10 = Math.floor(Date.parse("2026-12-24T15:35:00Z") / 1000);
+  const ctx2 = loadWithWarn(async (url) => {
+    if (String(url).includes("open-meteo.com")) {
+      wxHits += 1;
+      return new Response("should not fetch", { status: 500 });
+    }
+    return new Response("offline", { status: 503 });
+  }, "2020-01-01T00:00:00Z"); // Stale wall clock ignored in favor of timestamp_utc
+  const r2 = JSON.parse(
+    JSON.stringify(
+      await ctx2.run({
+        trmnl: { state: r1.trmnl_state, system: { timestamp_utc: tsPlus10 } },
+      })
+    )
+  );
+  assert.equal(wxHits, 1, "Fresh 30m weather cache must skip Open-Meteo fetch");
+  assert.equal(r2.wx.ok, true);
+  assert.equal(r2.status_label, "SCHED · 7:35 AM", "timestamp_utc must drive server clock");
+
+  // Run +40 min with Open-Meteo 429: sets wx_bo backoff and serves stale cached weather cleanly!
+  const ctxWx429 = loadWithWarn(async (url) => {
+    if (String(url).includes("open-meteo.com")) return new Response("rate limit", { status: 429 });
+    return new Response("offline", { status: 503 });
+  }, "2026-12-24T16:05:00Z");
+  const rWx429 = JSON.parse(
+    JSON.stringify(await ctxWx429.run({ trmnl: { state: r1.trmnl_state } }))
+  );
+  assert.equal(rWx429.wx.ok, true, "Open-Meteo 429 must serve stale cached weather (<3h)");
+  assert.ok(rWx429.trmnl_state?.wx_bo > Math.floor(Date.parse("2026-12-24T16:05:00Z") / 1000));
+
+  // 2. 511 HTTP 401 -> BAD 511 KEY + backoff, skips 511 on next poll, resets when key changes, never leaks secret
+  const secretKey = "SUPER-SECRET-511-TOKEN-999";
+  let sf511Calls = 0;
+  const ctx401 = loadWithWarn(async (url) => {
+    if (String(url).includes("api.511.org")) {
+      sf511Calls += 1;
+      return new Response("Unauthorized", { status: 401 });
+    }
+    return new Response("offline", { status: 503 });
+  }, fixedIso);
+  const r401 = JSON.parse(
+    JSON.stringify(
+      await ctx401.run({
+        trmnl: {
+          state: r1.trmnl_state,
+          plugin_settings: { custom_fields_values: { api_key: secretKey } },
+        },
+      })
+    )
+  );
+  assert.match(r401.status_label, /^BAD 511 KEY · /);
+  assert.equal(r401.trmnl_state?.k511_bo?.r, "auth");
+  assert.ok(warnings.length > 0, "Errors must log redacted console.warn diagnostics");
+  assert.ok(
+    !warnings.some((w) => w.includes(secretKey)),
+    "console.warn diagnostics must NEVER leak api_key"
+  );
+
+  // Next poll 5 min later with same broken key skips 511 completely
+  const callsBefore = sf511Calls;
+  const ctxSkip = loadWithWarn(async (url) => {
+    if (String(url).includes("api.511.org")) sf511Calls += 1;
+    return new Response("offline", { status: 503 });
+  }, "2026-12-24T15:30:00Z");
+  const rSkip = JSON.parse(
+    JSON.stringify(
+      await ctxSkip.run({
+        trmnl: {
+          state: r401.trmnl_state,
+          plugin_settings: { custom_fields_values: { api_key: secretKey } },
+        },
+      })
+    )
+  );
+  assert.equal(sf511Calls, callsBefore, "Active 401 backoff must skip 511 calls");
+  assert.match(rSkip.status_label, /^BAD 511 KEY · /);
+
+  // Changing api_key immediately clears 401 backoff and retries 511!
+  const ctxNewKey = loadWithWarn(async (url) => {
+    if (String(url).includes("api.511.org")) {
+      sf511Calls += 1;
+      return new Response("Rate limit", { status: 429 });
+    }
+    return new Response("offline", { status: 503 });
+  }, "2026-12-24T15:31:00Z");
+  const r429 = JSON.parse(
+    JSON.stringify(
+      await ctxNewKey.run({
+        trmnl: {
+          state: r401.trmnl_state,
+          plugin_settings: { custom_fields_values: { api_key: "BRAND-NEW-KEY" } },
+        },
+      })
+    )
+  );
+  assert.ok(sf511Calls > callsBefore, "Changing api_key must bypass old key's backoff immediately");
+  assert.match(r429.status_label, /^511 LIMIT · /);
+  assert.equal(r429.trmnl_state?.k511_bo?.r, "rate");
+
+  // 3. Normal overnight empty 200 OK from 511 (2:15 AM PST) shows calm SCHED instead of OFFLINE
+  const ctxNight = loadWithWarn(async (url) => {
+    if (String(url).includes("StopMonitoring")) {
+      return new Response(
+        JSON.stringify({ ServiceDelivery: { StopMonitoringDelivery: { MonitoredStopVisit: [] } } }),
+        { status: 200 }
+      );
+    }
+    return new Response("offline", { status: 503 });
+  }, "2026-12-24T10:15:00Z"); // 2:15 AM PST
+  const rNight = JSON.parse(
+    JSON.stringify(
+      await ctxNight.run({
+        trmnl: { plugin_settings: { custom_fields_values: { api_key: "good-key" } } },
+      })
+    )
+  );
+  assert.equal(rNight.status_label, "SCHED · 2:15 AM");
 });
 
 test("Every preview image referenced in README.md exists and is an 800x480 PNG", () => {

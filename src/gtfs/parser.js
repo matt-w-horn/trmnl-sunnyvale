@@ -270,24 +270,17 @@ export class GtfsScheduleParser {
    * @param {Map<string, number>} stopCounts
    */
   static #resolveServiceIds(calRows, calDateRows, todayYmd, stopCounts) {
+    const wkDays = ["monday", "tuesday", "wednesday", "thursday", "friday"];
     const weekdayCands = calRows.filter(
       (c) =>
-        c.monday === GtfsFlag.ACTIVE &&
-        c.tuesday === GtfsFlag.ACTIVE &&
-        c.wednesday === GtfsFlag.ACTIVE &&
-        c.thursday === GtfsFlag.ACTIVE &&
-        c.friday === GtfsFlag.ACTIVE &&
+        wkDays.every((d) => c[d] === GtfsFlag.ACTIVE) &&
         c.saturday === GtfsFlag.INACTIVE &&
         c.sunday === GtfsFlag.INACTIVE
     );
     const weekendCands = calRows.filter(
       (c) =>
         (c.saturday === GtfsFlag.ACTIVE || c.sunday === GtfsFlag.ACTIVE) &&
-        c.monday === GtfsFlag.INACTIVE &&
-        c.tuesday === GtfsFlag.INACTIVE &&
-        c.wednesday === GtfsFlag.INACTIVE &&
-        c.thursday === GtfsFlag.INACTIVE &&
-        c.friday === GtfsFlag.INACTIVE
+        wkDays.every((d) => c[d] === GtfsFlag.INACTIVE)
     );
 
     let wkSvc = GtfsScheduleParser.#pickBestCalendarService(weekdayCands, todayYmd, stopCounts);
@@ -433,46 +426,26 @@ export class GtfsScheduleParser {
     const wpSbLen = Array.isArray(s.waypoints?.sb) ? s.waypoints.sb.length : null;
 
     const isSunnyvale = this.#station.id === DEFAULT_STATION_ID;
-    const checks = [
-      {
-        rows: s.weekday?.nb,
-        dir: Direction.NB,
-        min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WK : 0,
-        max: ValidationBounds.MAX_WK_TRIPS,
-        wpLen: wpNbLen,
-      },
-      {
-        rows: s.weekday?.sb,
-        dir: Direction.SB,
-        min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WK : 0,
-        max: ValidationBounds.MAX_WK_TRIPS,
-        wpLen: wpSbLen,
-      },
-      {
-        rows: s.weekend?.nb,
-        dir: Direction.NB,
-        min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WE : 0,
-        max: ValidationBounds.MAX_WE_TRIPS,
-        wpLen: wpNbLen,
-      },
-      {
-        rows: s.weekend?.sb,
-        dir: Direction.SB,
-        min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WE : 0,
-        max: ValidationBounds.MAX_WE_TRIPS,
-        wpLen: wpSbLen,
-      },
-    ];
-
     let totalTrips = 0;
-    for (const { rows, dir, min, max, wpLen } of checks) {
-      if (!Array.isArray(rows) || rows.length < min || rows.length > max) return false;
-      totalTrips += rows.length;
-      let prevDep = -1;
-      for (const row of rows) {
-        const nextDep = this.#validateRow(row, dir, prevDep, wpLen);
-        if (nextDep === null) return false;
-        prevDep = nextDep;
+    for (const kind of ScheduleKindList) {
+      const isWk = kind === ScheduleKind.WEEKDAY;
+      const min = isSunnyvale
+        ? isWk
+          ? ValidationBounds.SUNNYVALE_MIN_WK
+          : ValidationBounds.SUNNYVALE_MIN_WE
+        : 0;
+      const max = isWk ? ValidationBounds.MAX_WK_TRIPS : ValidationBounds.MAX_WE_TRIPS;
+      for (const dir of DirectionList) {
+        const rows = s[kind]?.[dir];
+        if (!Array.isArray(rows) || rows.length < min || rows.length > max) return false;
+        totalTrips += rows.length;
+        const wpLen = dir === Direction.NB ? wpNbLen : wpSbLen;
+        let prevDep = -1;
+        for (const row of rows) {
+          const nextDep = this.#validateRow(row, dir, prevDep, wpLen);
+          if (nextDep === null) return false;
+          prevDep = nextDep;
+        }
       }
     }
     return totalTrips >= ValidationBounds.MIN_TOTAL_TRIPS;

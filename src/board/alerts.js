@@ -44,9 +44,13 @@ export class AlertEvaluator {
           .toLowerCase()
           .startsWith("en")
       ) || list[0];
-    return String(en?.Text || en?.text || "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const stripped = String(en?.Text || en?.text || "").replace(/<[^>]*>/g, " ");
+    let clean = "";
+    for (let i = 0; i < stripped.length; i++) {
+      const code = stripped.charCodeAt(i);
+      if (code >= 32 && code !== 127) clean += stripped[i];
+    }
+    return clean.replace(/\s+/g, " ").trim();
   }
 
   /**
