@@ -18,13 +18,15 @@ Purpose-tuned 4-ink light theme using black-on-yellow pills and black-rimmed red
 
 [Raw 4-ink PNG](previews/caltrain-minimal-focus-light.png) | [Template source](caltrain-minimal-focus/src/full.liquid) | [Plugin settings](caltrain-minimal-focus/src/settings.yml)
 
-### Service Markers (Shape + Color + Number)
+### Service Markers & Zero-Aliasing BWRY Palette
 
-Every train tier is distinguishable by shape, numeral, and color under indoor lighting:
+Every train tier is encoded by shape, numeral, and 4-ink BWRY color/dither pattern so off-peak Local-only screens stay warm and balanced while rush-hour Express and Limited trains pop immediately:
 
-- **Red Diamond `5`** (high-contrast rim): `5XX` Express
-- **Yellow Circle `4`**: `4XX` Limited
-- **White / Black Circle `1`**: `1XX` / `6XX` Local
+- **Solid Red Diamond `5`**: `5XX` Express (`#FF0000`)
+- **Dithered Orange Rounded Square `4`**: `4XX` Limited (50/50 `#FF0000` + `#FFFF00` 1px checkerboard — distinct from the yellow weather sun)
+- **Champagne Cream Circle `1`**: `1XX` / `6XX` Local (50/50 `#FFFF00` + `#FFFFFF` 1px checkerboard)
+- **Platinum Silver Chrome**: 75/25 white/black shaded weather clouds and softened 50/50 silver interior grid dividers; solid `#FFFF00` reserved for sun, daily high, delays, and offline alerts
+- **Typography & Arrivals**: TRMNL Framework 3.4's `Inter Variable` (`74px` / `58px`, `wght 520`, `opsz 32`, `calt` centered colons) for hero readouts paired with bitmap-crisp `TRMNL21` / `TRMNL16` (`-webkit-font-smoothing: none`) for all labels, per-train arrival times (`Arr SF 8:22a`, `→8:46a`), and next-train fallback (`If missed: SF 8:46a (+24m)`)
 
 ---
 

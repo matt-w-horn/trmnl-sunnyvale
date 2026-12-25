@@ -325,9 +325,20 @@ test("Worker buildBoardPayload and Serverless transform.js produce identical out
       live: r.live,
       hero_sub: r.hero_sub,
       follow_lbl: r.follow_lbl,
+      arr_line: r.arr_line,
+      follow_arr: r.follow_arr,
+      miss_line: r.miss_line,
     }));
   assert.deepEqual(pick(serverlessOut.nb), pick(workerOut.nb));
   assert.deepEqual(pick(serverlessOut.sb), pick(workerOut.sb));
+  // Express 507 at 7:32 AM (50m) -> Arr SF 8:22a; next Local 111 delayed +6m to 7:48 AM (64m) -> Arr SF 8:52a (+30m)
+  assert.equal(serverlessOut.nb[0].arr_line, "Arr SF 8:22a");
+  assert.equal(serverlessOut.nb[0].miss_line, "If missed: SF 8:52a (+30m)");
+  assert.equal(serverlessOut.nb[1].follow_arr, "→8:52a");
+  // Canceled SB hero 404 shows no arr_line, "Canc" follow_arr, and "Next: SJ ..." miss_line
+  assert.equal(serverlessOut.sb[0].arr_line, "");
+  assert.equal(serverlessOut.sb[0].follow_arr, "Canc");
+  assert.match(serverlessOut.sb[0].miss_line, /^Next: (SJ|Tamien|Gilroy) /);
 });
 
 test("caltrain-minimal-focus full.liquid references only real transform.js fields and handles every weather icon", async () => {
@@ -375,6 +386,7 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
   }
   for (const row of [...sample.nb, ...sample.sb]) {
     for (const field of [
+      "train",
       "type",
       "dep",
       "mer",
@@ -383,10 +395,29 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
       "canceled",
       "hero_sub",
       "follow_lbl",
+      "arr_line",
+      "follow_arr",
+      "miss_line",
     ]) {
       assert.ok(Object.hasOwn(row, field), `Missing train field "${field}"`);
     }
   }
+  assert.match(sample.nb[0].arr_line, /^Arr SF \d{1,2}:\d{2}[ap]$/);
+  assert.match(sample.nb[0].miss_line, /^If missed: SF \d{1,2}:\d{2}[ap]/);
+  assert.match(sample.nb[1].follow_arr, /^→\d{1,2}:\d{2}[ap]$/);
+
+  // Guard against broken font fallbacks (TRMNL Framework 3.4 ships "Inter Variable", "TRMNL21", "TRMNL16")
+  assert.ok(
+    !liquid.includes("Inter Display"),
+    "full.liquid must not declare missing Inter Display"
+  );
+  assert.ok(liquid.includes('"Inter Variable"'), 'full.liquid must reference "Inter Variable"');
+  assert.ok(liquid.includes('"TRMNL21"'), 'full.liquid must reference "TRMNL21"');
+  assert.ok(liquid.includes('"TRMNL16"'), 'full.liquid must reference "TRMNL16"');
+  assert.ok(
+    !/paint-order:\s*stroke/i.test(liquid),
+    "SVG badge numerals must not use outline halos"
+  );
 
   // Every weather icon emitted by transform.js is explicitly handled (or rendered by the sun else branch)
   for (const icon of ["rain", "partly_cloudy", "cloudy", "fog", "moon"]) {

@@ -37,7 +37,7 @@ import { WeatherFormatter } from "./weather.js";
  * @typedef {import("../gtfs/parser.js").ScheduleData} ScheduleData
  * @typedef {import("./alerts.js").ServiceAlert} ServiceAlert
  * @typedef {{ dep: number, code: ServiceCodeValue, dur: number, dest: DestinationValue }} TrainMetaEntry
- * @typedef {{ train: string, type: ServiceTypeValue, label: string, badge: string, svc_title: string, dep: string, mer: string, dep_short: string, dur: string, arr: string, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, mins_away: number, epoch_ms: number, hero_sub: string, follow_lbl: string }} DepartureRow
+ * @typedef {{ train: string, type: ServiceTypeValue, label: string, badge: string, svc_title: string, dep: string, mer: string, dep_short: string, dur: string, arr: string, arr_short: string, arr_dest: DestinationValue, arr_epoch_ms: number | null, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, mins_away: number, epoch_ms: number, hero_sub: string, follow_lbl: string, arr_line: string, follow_arr: string, miss_line: string }} DepartureRow
  */
 
 export const SUNNYVALE_STOPS = Object.freeze({
@@ -146,16 +146,30 @@ export class BoardBuilder {
   }
 
   /**
-   * @param {{ direction: DirectionValue, svc: { type: ServiceTypeValue, label: string, badge: string }, train: string, dur: number | null, dest: DestinationValue, delay: number, canceled: boolean }} params
+   * @param {DirectionValue} direction
+   * @param {DestinationValue} dest
+   * @returns {DestinationValue}
    */
-  #buildDetailStrings({ direction, svc, train, dur, dest, delay, canceled }) {
+  static #arrivalDestTag(direction, dest) {
+    if (dest === Destination.TAMIEN || dest === Destination.GILROY) return dest;
+    return direction === Direction.NB ? Destination.SF : Destination.SJ;
+  }
+
+  /**
+   * @param {{ direction: DirectionValue, svc: { type: ServiceTypeValue, label: string, badge: string }, train: string, dur: number | null, dest: DestinationValue, arrShort: string, delay: number, canceled: boolean }} params
+   */
+  #buildDetailStrings({ direction, svc, train, dur, dest, arrShort, delay, canceled }) {
     const svcTitle = train ? `${svc.label} ${train}` : svc.label;
     const shortSvc = BoardBuilder.#shortServiceLabel(svc.type);
+    const arrDest = BoardBuilder.#arrivalDestTag(direction, dest);
 
     if (canceled) {
       return {
         hero_sub: `${svcTitle} · Canceled`,
         follow_lbl: train ? `${shortSvc} ${train} Canc` : `${shortSvc} Canc`,
+        arr_line: "",
+        follow_arr: "Canc",
+        miss_line: "",
       };
     }
 
@@ -180,7 +194,16 @@ export class BoardBuilder {
         : `${shortSvc} +${delay}m`
       : svcTitle;
 
-    return { hero_sub: heroSub, follow_lbl: followLbl };
+    const arrLine = arrShort ? `Arr ${arrDest} ${arrShort}` : "";
+    const followArr = arrShort ? `→${arrShort}` : "";
+
+    return {
+      hero_sub: heroSub,
+      follow_lbl: followLbl,
+      arr_line: arrLine,
+      follow_arr: followArr,
+      miss_line: "",
+    };
   }
 
   /**
@@ -248,7 +271,9 @@ export class BoardBuilder {
           ? BoardLimits.FALLBACK_DURATION_MIN[direction][svc.type]
           : null;
       const arrMin = dur != null ? depParts.minOfDay + dur : null;
+      const arrTp = arrMin != null ? this.#clock.timeParts(arrMin, this.#use24h) : null;
       const dest = BoardBuilder.#parseDestTag(mvj.DestinationName, direction, meta?.dest);
+      const arrDest = BoardBuilder.#arrivalDestTag(direction, dest);
       const minsAway = Math.max(0, Math.round((depMs - nowMs) / TimeConst.MS_PER_MIN));
       const details = this.#buildDetailStrings({
         direction,
@@ -256,6 +281,7 @@ export class BoardBuilder {
         train,
         dur,
         dest,
+        arrShort: arrTp ? arrTp.short : "",
         delay,
         canceled,
       });
@@ -270,7 +296,10 @@ export class BoardBuilder {
         mer: tp.mer,
         dep_short: tp.short,
         dur: dur != null ? `${dur}m` : "",
-        arr: arrMin != null ? this.#clock.timeParts(arrMin, this.#use24h).hm : "",
+        arr: arrTp ? arrTp.hm : "",
+        arr_short: arrTp ? arrTp.short : "",
+        arr_dest: arrDest,
+        arr_epoch_ms: dur != null ? depMs + dur * TimeConst.MS_PER_MIN : null,
         dest,
         delay,
         canceled,
@@ -320,12 +349,16 @@ export class BoardBuilder {
         const svc = BoardBuilder.#classifyCode(code);
         const tp = this.#clock.timeParts(depMin, this.#use24h);
         const arrMin = depMin + dur;
+        const arrTp = this.#clock.timeParts(arrMin, this.#use24h);
+        const arrDest = BoardBuilder.#arrivalDestTag(direction, dest);
+        const depEpochMs = nowMinuteMs + deltaMin * TimeConst.MS_PER_MIN;
         const details = this.#buildDetailStrings({
           direction,
           svc,
           train,
           dur,
           dest,
+          arrShort: arrTp.short,
           delay: 0,
           canceled: false,
         });
@@ -340,13 +373,16 @@ export class BoardBuilder {
           mer: tp.mer,
           dep_short: tp.short,
           dur: `${dur}m`,
-          arr: this.#clock.timeParts(arrMin, this.#use24h).hm,
+          arr: arrTp.hm,
+          arr_short: arrTp.short,
+          arr_dest: arrDest,
+          arr_epoch_ms: depEpochMs + dur * TimeConst.MS_PER_MIN,
           dest,
           delay: 0,
           canceled: false,
           live: false,
           mins_away: deltaMin,
-          epoch_ms: nowMinuteMs + deltaMin * TimeConst.MS_PER_MIN,
+          epoch_ms: depEpochMs,
           ...details,
         });
       }
@@ -368,6 +404,40 @@ export class BoardBuilder {
   }
 
   /**
+   * @param {DepartureRow[]} rows
+   * @returns {DepartureRow[]}
+   */
+  static #attachMissedArrival(rows) {
+    if (rows.length === 0) return rows;
+    const hero = rows[0];
+    const next = rows.slice(1).find((r) => !r.canceled && Boolean(r.arr_short));
+    let missLine = "";
+    if (next) {
+      if (
+        !hero.canceled &&
+        hero.arr_epoch_ms != null &&
+        next.arr_epoch_ms != null &&
+        hero.arr_dest === next.arr_dest
+      ) {
+        const deltaMin = Math.round((next.arr_epoch_ms - hero.arr_epoch_ms) / TimeConst.MS_PER_MIN);
+        let deltaTag = "";
+        if (deltaMin === 0) deltaTag = " (same)";
+        else if (deltaMin < 0 && deltaMin > -180) deltaTag = ` (${deltaMin}m)`;
+        else if (deltaMin > 0 && deltaMin < 60) deltaTag = ` (+${deltaMin}m)`;
+        else if (deltaMin >= 60 && deltaMin < 180) {
+          const h = Math.floor(deltaMin / 60);
+          const m = deltaMin % 60;
+          deltaTag = m ? ` (+${h}h${m}m)` : ` (+${h}h)`;
+        }
+        missLine = `If missed: ${next.arr_dest} ${next.arr_short}${deltaTag}`;
+      } else {
+        missLine = `Next: ${next.arr_dest} ${next.arr_short}`;
+      }
+    }
+    return rows.map((row, idx) => (idx === 0 ? { ...row, miss_line: missLine } : row));
+  }
+
+  /**
    * @param {DepartureRow[] | null} liveRows
    * @param {DirectionValue} direction
    * @param {Date} nowDate
@@ -375,7 +445,7 @@ export class BoardBuilder {
    */
   mergeWithSchedule(liveRows, direction, nowDate) {
     const base = Array.isArray(liveRows) ? liveRows.slice(0, BoardLimits.ROW_COUNT) : [];
-    if (base.length >= BoardLimits.ROW_COUNT) return base;
+    if (base.length >= BoardLimits.ROW_COUNT) return BoardBuilder.#attachMissedArrival(base);
     const nowMs = nowDate.getTime();
     const exclude = new Set(base.map((r) => r.train));
     const fill = this.getScheduledDepartures(direction, nowDate, BoardLimits.ROW_COUNT, exclude);
@@ -393,13 +463,13 @@ export class BoardBuilder {
       if (merged.some((m) => m.train === item.train && m.dep_short === item.dep_short)) continue;
       merged.push(item);
     }
-    return merged.slice(0, BoardLimits.ROW_COUNT);
+    return BoardBuilder.#attachMissedArrival(merged.slice(0, BoardLimits.ROW_COUNT));
   }
 
   /** @param {DepartureRow[]} list */
   static cleanMinimalRows(list) {
     return list.map(
-      ({ train, type, dep, mer, dep_short, delay, canceled, live, hero_sub, follow_lbl }) => ({
+      ({
         train,
         type,
         dep,
@@ -410,6 +480,23 @@ export class BoardBuilder {
         live,
         hero_sub,
         follow_lbl,
+        arr_line,
+        follow_arr,
+        miss_line,
+      }) => ({
+        train,
+        type,
+        dep,
+        mer,
+        dep_short,
+        delay,
+        canceled,
+        live,
+        hero_sub,
+        follow_lbl,
+        arr_line,
+        follow_arr,
+        miss_line,
       })
     );
   }
@@ -496,7 +583,17 @@ export class BoardBuilder {
   /** @param {DepartureRow[]} list */
   static #stripInternalFields(list) {
     return list.map(
-      ({ epoch_ms: _e, label: _l, badge: _b, arr: _a, mins_away: _m, ...rest }) => rest
+      ({
+        epoch_ms: _e,
+        label: _l,
+        badge: _b,
+        arr: _a,
+        arr_short: _as,
+        arr_dest: _ad,
+        arr_epoch_ms: _ae,
+        mins_away: _m,
+        ...rest
+      }) => rest
     );
   }
 
