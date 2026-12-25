@@ -112,9 +112,8 @@
     color: #FFFF00;
     font-size: 16px;
     font-weight: 800;
-    line-height: 1;
-    display: flex;
-    align-items: center;
+    line-height: 30px;
+    display: block;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -194,6 +193,8 @@
     font-weight: 800;
     line-height: 1.15;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mf-wx-hilo {
     font-size: 17px;
@@ -234,6 +235,11 @@
     font-weight: 700;
     line-height: 1.3;
     white-space: nowrap;
+    min-width: 0;
+  }
+  .mf-wx-foot > div {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mf-root--alert .mf-wx-foot {
     padding-top: 8px;
@@ -482,7 +488,8 @@
       <div class="mf-train">
         <div>
           <div class="mf-dir-row">
-            <span class="mf-dir">&#8593; San Francisco</span>
+            <span class="mf-dir">{{ nb_dir_label | default: "&#8593; San Francisco" }}</span>
+            {% if nb0 %}
             {% if nb0.type == "express" %}
             <svg width="36" height="36" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
               <polygon points="18,2 34,18 18,34 2,18" fill="#FF0000" stroke="{{ fg }}" stroke-width="2.5" />
@@ -499,14 +506,16 @@
               <text x="18" y="24" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="18" font-weight="900" fill="{{ bg }}">1</text>
             </svg>
             {% endif %}
+            {% endif %}
           </div>
           <div class="mf-hero-time">
             <span class="mf-t-big">{{ nb0.dep | default: "--:--" }}</span>
             <span class="mf-t-mer">{{ nb0.mer }}</span>
           </div>
-          <div class="mf-sub{% if nb0.canceled or nb0.delay >= 3 %} mf-yel{% endif %}">{{ nb0.hero_sub }}</div>
+          <div class="mf-sub{% if nb0 %}{% if nb0.canceled or nb0.delay and nb0.delay >= 3 %} mf-yel{% endif %}{% endif %}">{% if nb0 %}{{ nb0.hero_sub }}{% else %}{{ nb_empty_label | default: "No departures" }}{% endif %}</div>
         </div>
 
+        {% if nb.size > 1 %}
         <div class="mf-follow">
           {% for t in nb offset: 1 limit: 3 %}
           <div class="mf-item">
@@ -524,19 +533,21 @@
               <circle cx="9" cy="9" r="7" fill="{{ fg }}" />
             </svg>
             {% endif %}
-            <span class="mf-item-lbl{% if t.canceled or t.delay >= 3 %} mf-yel{% endif %}">{{ t.follow_lbl }}</span>
+            <span class="mf-item-lbl{% if t.canceled or t.delay and t.delay >= 3 %} mf-yel{% endif %}">{{ t.follow_lbl }}</span>
           </div>
           {% endfor %}
         </div>
+        {% endif %}
       </div>
 
       <div class="mf-vdiv"></div>
 
-      <!-- Column 3: Southbound (San Jose) -->
+      <!-- Column 3: Southbound (San Jose / Gilroy) -->
       <div class="mf-train">
         <div>
           <div class="mf-dir-row">
-            <span class="mf-dir">&#8595; San Jose</span>
+            <span class="mf-dir">{{ sb_dir_label | default: "&#8595; San Jose" }}</span>
+            {% if sb0 %}
             {% if sb0.type == "express" %}
             <svg width="36" height="36" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
               <polygon points="18,2 34,18 18,34 2,18" fill="#FF0000" stroke="{{ fg }}" stroke-width="2.5" />
@@ -553,14 +564,16 @@
               <text x="18" y="24" text-anchor="middle" font-family="Inter Display, Inter, sans-serif" font-size="18" font-weight="900" fill="{{ bg }}">1</text>
             </svg>
             {% endif %}
+            {% endif %}
           </div>
           <div class="mf-hero-time">
             <span class="mf-t-big">{{ sb0.dep | default: "--:--" }}</span>
             <span class="mf-t-mer">{{ sb0.mer }}</span>
           </div>
-          <div class="mf-sub{% if sb0.canceled or sb0.delay >= 3 %} mf-yel{% endif %}">{{ sb0.hero_sub }}</div>
+          <div class="mf-sub{% if sb0 %}{% if sb0.canceled or sb0.delay and sb0.delay >= 3 %} mf-yel{% endif %}{% endif %}">{% if sb0 %}{{ sb0.hero_sub }}{% else %}{{ sb_empty_label | default: "No departures" }}{% endif %}</div>
         </div>
 
+        {% if sb.size > 1 %}
         <div class="mf-follow">
           {% for t in sb offset: 1 limit: 3 %}
           <div class="mf-item">
@@ -578,10 +591,11 @@
               <circle cx="9" cy="9" r="7" fill="{{ fg }}" />
             </svg>
             {% endif %}
-            <span class="mf-item-lbl{% if t.canceled or t.delay >= 3 %} mf-yel{% endif %}">{{ t.follow_lbl }}</span>
+            <span class="mf-item-lbl{% if t.canceled or t.delay and t.delay >= 3 %} mf-yel{% endif %}">{{ t.follow_lbl }}</span>
           </div>
           {% endfor %}
         </div>
+        {% endif %}
       </div>
     </div>
   </div>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -38,12 +39,15 @@ function loadTransformSandbox(relPath, fetchMock, { fixedIso = null } = {}) {
     fetch: fetchMock,
     AbortController,
     Blob,
+    CompressionStream,
     DataView,
     DecompressionStream,
     Response,
     TextDecoder,
     TextEncoder,
     Uint8Array,
+    atob,
+    btoa,
     setTimeout,
     clearTimeout,
     Intl,
@@ -88,6 +92,40 @@ test("Embedded GTFS SCHEDULE in every transform.js matches worker/src/schedule.j
       `${rel} SCHEDULE drifted from worker/src/schedule.js`
     );
   }
+});
+
+test("caltrain-minimal-focus/src/transform.js bundle is up to date with src/ and under TRMNL upload size limit", () => {
+  const committed = fs.readFileSync(
+    path.join(ROOT, "caltrain-minimal-focus/src/transform.js"),
+    "utf8"
+  );
+  const byteLen = Buffer.byteLength(committed, "utf8");
+  assert.ok(
+    byteLen < 58_000,
+    `transform.js bundle (${byteLen}B) exceeds 58KB safety cap for TRMNL upload`
+  );
+  const esbuildBin = path.join(ROOT, "node_modules/.bin/esbuild");
+  const rebuilt = execFileSync(
+    esbuildBin,
+    [
+      "src/trmnl/runner.js",
+      "--bundle",
+      "--platform=neutral",
+      "--target=node20",
+      "--format=iife",
+      "--global-name=__trmnlEntry",
+      "--minify",
+      "--legal-comments=none",
+      "--banner:js=// Generated from src/ via npm run build:transform — do not edit by hand.",
+      "--footer:js=const SCHEDULE=__trmnlEntry.SCHEDULE;async function run(input){return __trmnlEntry.run(input);}",
+    ],
+    { cwd: ROOT, encoding: "utf8" }
+  );
+  assert.equal(
+    committed,
+    rebuilt,
+    "caltrain-minimal-focus/src/transform.js is stale; run `npm run build:transform`"
+  );
 });
 
 test("caltrain-minimal-focus transform.js handles live 511 + Open-Meteo, outage alerts, and offline fallback under 5KB", async () => {
@@ -558,8 +596,9 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   assert.equal(gtfsCalls, 1);
   assert.equal(run1.gtfs_cache, "synced");
   assert.ok(run1.trmnl_state, "Expected trmnl_state to be returned");
+  assert.equal(run1.trmnl_state.v, 2);
   assert.equal(run1.trmnl_state.etag, '"v2028"');
-  assert.ok(Buffer.byteLength(JSON.stringify(run1.trmnl_state), "utf8") < GTFS_STATE_MAX_BYTES);
+  assert.ok(Buffer.byteLength(JSON.stringify(run1.trmnl_state), "utf8") < 1200);
   assert.equal(run1.nb[0].train, "599", "Cold sync must immediately serve newly parsed train 599");
   assert.equal(run1.nb[0].dep, "7:35");
 
@@ -619,7 +658,7 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   assert.ok(run3.trmnl_state.ok_at > run2.trmnl_state.ok_at);
   assert.equal(run3.nb[0].train, "599", "304 must preserve cached 2028 schedule");
 
-  // 4. Corrupt GTFS zip (+10 days): preserves prior known-good schedule and sets retry backoff
+  // 4. Corrupt GTFS zip (+10 days): preserves prior known-good v2 state and sets retry backoff
   const ctxCorrupt = loadTransformSandbox(
     "caltrain-minimal-focus/src/transform.js",
     async (url) => {
@@ -635,9 +674,9 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   );
   assert.equal(run4.gtfs_cache, "warm");
   assert.equal(
-    run4.trmnl_state.wn,
-    run3.trmnl_state.wn,
-    "Corrupt zip must never overwrite cached state"
+    run4.trmnl_state.z,
+    run3.trmnl_state.z,
+    "Corrupt zip must never overwrite cached v2 state"
   );
   assert.equal(run4.trmnl_state.ok_at, run3.trmnl_state.ok_at);
   assert.ok(
@@ -645,6 +684,94 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
     "Failed sync records try_at for 6h backoff"
   );
   assert.equal(run4.nb[0].train, "599");
+
+  // 5. Trillium 503 + api_key -> falls back to 511 datafeeds without sending Trillium ETag
+  let sf511Headers = null;
+  let sf511Hit = false;
+  const ctx511Backup = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url, opts) => {
+      const u = String(url);
+      if (u.includes("caltrain-ca-us.zip")) {
+        return new Response("trillium down", { status: 503 });
+      }
+      if (u.includes("api.511.org/transit/datafeeds")) {
+        sf511Hit = true;
+        sf511Headers = opts?.headers || {};
+        return new Response(gtfsZip2028, { status: 200, headers: { etag: '"511-v2028"' } });
+      }
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso: "2028-02-21T22:25:00Z" }
+  );
+  const run5 = JSON.parse(
+    JSON.stringify(
+      await ctx511Backup.run({
+        trmnl: {
+          state: run3.trmnl_state,
+          plugin_settings: { custom_fields_values: { api_key: "test-key" } },
+        },
+      })
+    )
+  );
+  assert.equal(sf511Hit, true, "Must fall back to 511 datafeeds when Trillium fails");
+  assert.equal(sf511Headers["If-None-Match"], undefined, "Must not send Trillium ETag to 511");
+  assert.equal(run5.gtfs_cache, "synced");
+  assert.equal(run5.trmnl_state.src, "511");
+  assert.equal(run5.trmnl_state.etag, '"511-v2028"');
+
+  // 6. Content-Length > 10MB rejected safely before reading body
+  const ctxHuge = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url) => {
+      if (String(url).includes("caltrain-ca-us.zip")) {
+        return new Response("tiny-body", {
+          status: 200,
+          headers: { "content-length": String(12 * 1024 * 1024) },
+        });
+      }
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso: "2028-03-05T15:25:00Z" }
+  );
+  const run6 = JSON.parse(
+    JSON.stringify(await ctxHuge.run({ trmnl: { state: run5.trmnl_state } }))
+  );
+  assert.equal(run6.gtfs_cache, "warm");
+  assert.equal(run6.trmnl_state.z, run5.trmnl_state.z, "Oversized zip must preserve prior cache");
+
+  // 7. Legacy v1 state upgrades cleanly in-place to v2 on 304 Not Modified
+  const packV1Row = (r) =>
+    `${r[0]}:${r[1]}:${r[2]}:${r[3]}:${{ SF: "S", SJ: "J", Nonstop: "N", Tamien: "T", Gilroy: "G" }[r[4]]}`;
+  const legacyV1State = {
+    v: 1,
+    st: "sunnyvale",
+    ok_at: 1_700_000_000,
+    try_at: 1_700_000_000,
+    etag: '"legacy-v1"',
+    lm: "",
+    fs: SCHEDULE.feed_start,
+    fe: SCHEDULE.feed_end,
+    h: SCHEDULE.holidays,
+    wn: SCHEDULE.weekday.nb.map(packV1Row).join(","),
+    ws: SCHEDULE.weekday.sb.map(packV1Row).join(","),
+    en: SCHEDULE.weekend.nb.map(packV1Row).join(","),
+    es: SCHEDULE.weekend.sb.map(packV1Row).join(","),
+  };
+  const ctxV1Upgrade = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url) => {
+      if (String(url).includes("caltrain-ca-us.zip")) return new Response(null, { status: 304 });
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso: "2026-12-24T15:25:00Z" }
+  );
+  const run7 = JSON.parse(
+    JSON.stringify(await ctxV1Upgrade.run({ trmnl: { state: legacyV1State } }))
+  );
+  assert.equal(run7.gtfs_cache, "304");
+  assert.equal(run7.trmnl_state.v, 2, "304 on legacy v1 cache must upgrade state in-place to v2");
+  assert.ok(typeof run7.trmnl_state.z === "string" && run7.trmnl_state.z.length > 0);
 });
 
 test("caltrain-minimal-focus transform.js applies station, light theme, 24h clock, Celsius, custom weather_location, and terminal station", async () => {
@@ -656,7 +783,7 @@ test("caltrain-minimal-focus transform.js applies station, light theme, 24h cloc
     if (u.includes("open-meteo.com")) {
       return new Response(
         JSON.stringify({
-          current: { temperature_2m: 12.4, weather_code: 0, is_day: 1 },
+          current: { time: "2026-12-24T07:25", temperature_2m: 12.4, weather_code: 0, is_day: 1 },
           hourly: { temperature_2m: Array(24).fill(14) },
           daily: {
             temperature_2m_max: [16.2],
@@ -758,9 +885,13 @@ test("caltrain-minimal-focus transform.js applies station, light theme, 24h cloc
   assert.equal(out.theme, "light");
   assert.equal(out.source, "live");
   assert.equal(out.status_label, "Live · 07:25");
+  assert.equal(out.nb_dir_label, "↑ San Francisco");
+  assert.equal(out.sb_dir_label, "↓ San Jose");
   assert.equal(out.nb[0].dep, "07:38");
   assert.equal(out.nb[0].mer, "");
   assert.equal(out.nb[0].dep_short, "07:38");
+  // Non-Sunnyvale without cached GTFS meta must NOT invent Sunnyvale's 50m duration or double spaces
+  assert.equal(out.nb[0].hero_sub, "Express 507 · to SF");
   assert.equal(out.wx.now, "12°");
   assert.equal(out.wx.sun_line, "Sunset 16:55");
   assert.equal(out.alert.active, true);
@@ -773,7 +904,7 @@ test("caltrain-minimal-focus transform.js applies station, light theme, 24h cloc
   assert.ok(requestedUrls.some((u) => u.includes("stopCode=70171")));
   assert.ok(requestedUrls.some((u) => u.includes("stopCode=70172")));
 
-  // Terminal station San Francisco skips NB 511 fetch and never leaks Sunnyvale static fallback
+  // Terminal station San Francisco skips NB 511 fetch, marks NB as Terminus, never leaks Sunnyvale static fallback
   const sfUrls = [];
   const ctxSf = loadTransformSandbox(
     "caltrain-minimal-focus/src/transform.js",
@@ -796,15 +927,26 @@ test("caltrain-minimal-focus transform.js applies station, light theme, 24h cloc
   );
   assert.equal(sfOut.station, "San Francisco");
   assert.equal(sfOut.zone, "Zone 1");
+  assert.equal(sfOut.nb_empty_label, "Terminus");
   assert.ok(!sfUrls.some((u) => u.includes("stopCode=70011")), "SF terminal skips NB fetch");
   assert.ok(
     sfUrls.some((u) => u.includes("stopCode=70012")),
     "SF terminal fetches SB"
   );
   assert.equal(sfOut.sb.length, 0, "Non-Sunnyvale cold offline must not leak Sunnyvale trains");
+
+  // South-of-SJ station (San Jose Diridon) labels SB as ↓ Gilroy
+  const sjOut = JSON.parse(
+    JSON.stringify(
+      await ctxSf.run({
+        trmnl: { plugin_settings: { custom_fields_values: { station: "sj_diridon" } } },
+      })
+    )
+  );
+  assert.equal(sjOut.sb_dir_label, "↓ Gilroy");
 });
 
-test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATIONS and Light Mode avoids yellow-on-white text", () => {
+test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATIONS and full.liquid enforces BWRY + empty-state + truncation guards", () => {
   const yml = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/settings.yml"), "utf8");
   for (const id of Object.keys(CALTRAIN_STATIONS)) {
     assert.match(
@@ -833,6 +975,22 @@ test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATION
     liquid,
     /\.mf-root--light\s+\.mf-yel\s*\{[^}]*background:\s*#FFFF00[^}]*color:\s*#000000/i,
     "Light mode .mf-yel must render black text on yellow background (never yellow text on white)"
+  );
+  assert.match(liquid, /\{\{\s*nb_dir_label\b/, "NB column must render dynamic nb_dir_label");
+  assert.match(liquid, /\{\{\s*sb_dir_label\b/, "SB column must render dynamic sb_dir_label");
+  assert.match(liquid, /\{%\s*if\s+nb0\s*%\}/, "NB badge/subtitle must guard nil nb0");
+  assert.match(liquid, /\{%\s*if\s+sb0\s*%\}/, "SB badge/subtitle must guard nil sb0");
+  assert.match(liquid, /\{%\s*if\s+nb\.size\s*>\s*1\s*%\}/, "Empty NB .mf-follow must be hidden");
+  assert.match(liquid, /\{%\s*if\s+sb\.size\s*>\s*1\s*%\}/, "Empty SB .mf-follow must be hidden");
+  assert.match(
+    liquid,
+    /\.mf-alert-bar\s*\{[^}]*display:\s*block;[^}]*text-overflow:\s*ellipsis;/s,
+    ".mf-alert-bar must use display: block so text-overflow: ellipsis works"
+  );
+  assert.match(
+    liquid,
+    /\.mf-wx-foot\s*>\s*div\s*\{[^}]*text-overflow:\s*ellipsis;/s,
+    ".mf-wx-foot > div must truncate long station names cleanly"
   );
 });
 

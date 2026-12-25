@@ -1206,18 +1206,52 @@ test("Worker HTTP methods, /health secret isolation, and scheduled() cron webhoo
   );
 });
 
-test("Static SCHEDULE passes validateSchedule invariants and packs cleanly under 7500B", () => {
+test("Static SCHEDULE passes validateSchedule invariants and packs v2 deflate-raw cleanly under 1000B", async () => {
   assert.equal(validateSchedule(SCHEDULE), true);
-  const packed = packScheduleState(SCHEDULE, {
+  const packed = await packScheduleState(SCHEDULE, {
     ok_at: 1798171200,
     try_at: 1798171200,
     etag: '"abc123"',
     lm: "Fri, 13 Nov 2026 15:38:26 GMT",
   });
   assert.ok(packed, "Expected packScheduleState to succeed");
+  assert.equal(packed.v, 2);
   const byteLen = Buffer.byteLength(JSON.stringify(packed), "utf8");
-  assert.ok(byteLen < GTFS_STATE_MAX_BYTES, `Packed state too large: ${byteLen}B`);
-  assert.deepEqual(unpackScheduleState(packed), SCHEDULE);
+  assert.ok(byteLen < 1000, `Packed v2 Sunnyvale state unexpectedly large: ${byteLen}B`);
+  assert.deepEqual(await unpackScheduleState(packed), SCHEDULE);
+
+  // 3x expanded schedule stress test (150 wk/dir + 100 we/dir = 500 trains + hyphenated train ID)
+  const bigSchedule = {
+    feed_start: "20280101",
+    feed_end: "20290101",
+    holidays: ["20281225"],
+    weekday: {
+      nb: Array.from({ length: 150 }, (_, i) => [
+        300 + i * 7,
+        i === 0 ? "507-A" : String(100 + i),
+        i % 3 === 0 ? "E" : "C",
+        i % 3 === 0 ? 50 : 64,
+        "SF",
+      ]),
+      sb: Array.from({ length: 150 }, (_, i) => [
+        310 + i * 7,
+        String(200 + i),
+        i % 4 === 0 ? "L" : "C",
+        15,
+        i % 2 === 0 ? "Tamien" : "SJ",
+      ]),
+    },
+    weekend: {
+      nb: Array.from({ length: 100 }, (_, i) => [420 + i * 10, String(600 + i), "C", 65, "SF"]),
+      sb: Array.from({ length: 100 }, (_, i) => [430 + i * 10, String(700 + i), "C", 20, "Tamien"]),
+    },
+  };
+  assert.equal(validateSchedule(bigSchedule), true);
+  const bigPacked = await packScheduleState(bigSchedule, { ok_at: 1798171200, try_at: 1798171200 });
+  assert.ok(bigPacked, "Expected 500-train 3x schedule to pack cleanly");
+  const bigBytes = Buffer.byteLength(JSON.stringify(bigPacked), "utf8");
+  assert.ok(bigBytes < 2500, `500-train v2 packed state too large: ${bigBytes}B`);
+  assert.deepEqual(await unpackScheduleState(bigPacked), bigSchedule);
 });
 
 test("parseCaltrainGtfsZip handles DEFLATE + STORE zips, overlapping calendars, special-event filtering, and holidays", async () => {
@@ -1239,6 +1273,89 @@ test("parseCaltrainGtfsZip handles DEFLATE + STORE zips, overlapping calendars, 
     // Only weekend service_id exception_type=1 dates become holidays (excludes mod_wk 20261224)
     assert.deepEqual(parsed.holidays, ["20261225", "20270101"]);
   }
+});
+
+test("parseCaltrainGtfsZip handles exception-only calendar_dates.txt, weekday-only stations, stops.txt renumbering, and Express-only Nonstop", async () => {
+  // 1. Exception-only GTFS zip (no calendar.txt at all)
+  const baseFiles = makeSyntheticGtfsFiles();
+  const { "calendar.txt": _omitCal, ...noCalFiles } = baseFiles;
+  const calDateLines = ["service_id,date,exception_type"];
+  // 2026-12-14..2026-12-27 (Mon-Fri act_wk, Sat/Sun act_we, plus Fri Dec 25 holiday act_we)
+  for (let d = 14; d <= 27; d++) {
+    const ymd = `202612${String(d).padStart(2, "0")}`;
+    const dow = new Date(Date.UTC(2026, 11, d)).getUTCDay();
+    const sid = dow === 0 || dow === 6 || d === 25 ? "act_we" : "act_wk";
+    calDateLines.push(`${sid},${ymd},1`);
+  }
+  noCalFiles["calendar_dates.txt"] = calDateLines.join("\n");
+  const parsedNoCal = await parseCaltrainGtfsZip(makeZipBytes(noCalFiles), "20261224");
+  assert.equal(parsedNoCal.weekday.nb.length, 34);
+  assert.equal(parsedNoCal.weekend.nb.length, 24);
+  assert.deepEqual(parsedNoCal.holidays, ["20261225"]);
+
+  // 2. Weekday-only station (Gilroy) on exception-only calendar_dates.txt does not throw
+  const gilroyFiles = {
+    "feed_info.txt": "feed_start_date,feed_end_date\n20260131,20270131\n",
+    "routes.txt": "route_id,route_short_name\nR_LOC,Local\n",
+    "calendar_dates.txt": calDateLines.join("\n"),
+    "trips.txt": [
+      "route_id,service_id,trip_id,trip_short_name,trip_headsign",
+      "R_LOC,act_wk,g1,101,San Francisco",
+      "R_LOC,act_wk,g2,103,San Francisco",
+    ].join("\n"),
+    "stop_times.txt": [
+      "trip_id,arrival_time,departure_time,stop_id,stop_sequence",
+      "g1,06:00:00,06:00:00,70321,1",
+      "g1,08:00:00,08:00:00,70011,20",
+      "g2,07:00:00,07:00:00,70321,1",
+      "g2,09:00:00,09:00:00,70011,20",
+    ].join("\n"),
+  };
+  const parsedGilroy = await parseCaltrainGtfsZip(makeZipBytes(gilroyFiles), "20261224", "gilroy");
+  assert.equal(parsedGilroy.weekday.nb.length, 2);
+  assert.equal(parsedGilroy.weekend.nb.length, 0);
+
+  // 3. Renumbered stops.txt fallback resolves Sunnyvale by name
+  const renumbered = makeSyntheticGtfsFiles();
+  renumbered["stops.txt"] = [
+    "stop_id,stop_name",
+    "99221,Sunnyvale Caltrain Station Northbound",
+    "99222,Sunnyvale Caltrain Station Southbound",
+    "99229,Sunnyvale Elevator",
+  ].join("\n");
+  renumbered["stop_times.txt"] = renumbered["stop_times.txt"]
+    .replaceAll(",70221,", ",99221,")
+    .replaceAll(",70222,", ",99222,");
+  const parsedRenumbered = await parseCaltrainGtfsZip(makeZipBytes(renumbered), "20261224");
+  assert.equal(parsedRenumbered.weekday.nb.length, 34);
+  assert.equal(parsedRenumbered.weekday.sb.length, 34);
+
+  // 4. Local train 1 stop north of SJ Diridon (Santa Clara) is NOT tagged Nonstop
+  const santaClaraFiles = {
+    "feed_info.txt": "feed_start_date,feed_end_date\n20260131,20270131\n",
+    "routes.txt": "route_id,route_short_name\nR_LOC,Local\nR_EXP,Express\n",
+    "calendar.txt":
+      "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nwk,1,1,1,1,1,0,0,20260131,20270131\nwe,0,0,0,0,0,1,1,20260131,20270131\n",
+    "trips.txt": [
+      "route_id,service_id,trip_id,trip_short_name,trip_headsign",
+      "R_LOC,wk,sc1,102,San Jose Diridon",
+      "R_EXP,wk,sc2,502,San Jose Diridon",
+    ].join("\n"),
+    "stop_times.txt": [
+      "trip_id,arrival_time,departure_time,stop_id,stop_sequence",
+      "sc1,07:00:00,07:00:00,70242,10",
+      "sc1,07:08:00,07:08:00,70262,11",
+      "sc2,07:15:00,07:15:00,70242,10",
+      "sc2,07:21:00,07:21:00,70262,11",
+    ].join("\n"),
+  };
+  const parsedSc = await parseCaltrainGtfsZip(
+    makeZipBytes(santaClaraFiles),
+    "20261224",
+    "santa_clara"
+  );
+  assert.equal(parsedSc.weekday.sb[0][4], "SJ", "Local 1 stop from Diridon must NOT be Nonstop");
+  assert.equal(parsedSc.weekday.sb[1][4], "Nonstop", "Express 1 stop from Diridon IS Nonstop");
 });
 
 test("parseCaltrainGtfsZip rejects corrupt, truncated, sparse, and physically impossible GTFS zips", async () => {
@@ -1267,27 +1384,67 @@ test("parseCaltrainGtfsZip rejects corrupt, truncated, sparse, and physically im
   await assert.rejects(() => parseCaltrainGtfsZip(makeZipBytes(badSbDur), "20261224"));
 
   // 6. Corrupt / unknown packed state degrades cleanly to null
-  assert.equal(unpackScheduleState(null), null);
-  assert.equal(unpackScheduleState({ v: 99, wn: "bad" }), null);
-  assert.equal(unpackScheduleState({ v: 1, fs: "20260131", fe: "20270131", wn: "bad:data" }), null);
+  assert.equal(await unpackScheduleState(null), null);
+  assert.equal(await unpackScheduleState({ v: 99, wn: "bad" }), null);
+  assert.equal(
+    await unpackScheduleState({ v: 1, fs: "20260131", fe: "20270131", wn: "bad:data" }),
+    null
+  );
+  assert.equal(await unpackScheduleState({ v: 2, st: "sunnyvale", z: "!!!not-base64!!!" }), null);
 });
 
-test("shouldSyncGtfs enforces cold sync, 6h failure backoff, 7d cadence, and feed_end expiry", () => {
+test("shouldSyncGtfs enforces cold sync, v1->v2 upgrade with backoff, 6h/30m failure backoff, 7d cadence, and feed_end expiry", async () => {
   const baseSec = 1_798_171_200;
-  const validState = packScheduleState(SCHEDULE, { ok_at: baseSec, try_at: baseSec });
+  const validState = await packScheduleState(SCHEDULE, { ok_at: baseSec, try_at: baseSec });
+  assert.ok(validState);
 
   // Cold start (empty state) triggers sync immediately
   assert.equal(shouldSyncGtfs(null, baseSec, "20261224"), true);
   assert.equal(shouldSyncGtfs({}, baseSec, "20261224"), true);
 
-  // Failed cold start respects 6h backoff, then retries after 6h
-  assert.equal(shouldSyncGtfs({ v: 1, try_at: baseSec }, baseSec + 3600, "20261224"), false);
+  // Failed cold start respects 6h backoff for Sunnyvale, 30m initial backoff for other stations
+  assert.equal(shouldSyncGtfs({ v: 2, try_at: baseSec }, baseSec + 3600, "20261224"), false);
   assert.equal(
-    shouldSyncGtfs({ v: 1, try_at: baseSec }, baseSec + GTFS_RETRY_BACKOFF_SEC, "20261224"),
+    shouldSyncGtfs({ v: 2, try_at: baseSec }, baseSec + GTFS_RETRY_BACKOFF_SEC, "20261224"),
+    true
+  );
+  assert.equal(
+    shouldSyncGtfs(
+      { v: 2, st: "palo_alto", try_at: baseSec },
+      baseSec + 10 * 60,
+      "20261224",
+      "palo_alto"
+    ),
+    false
+  );
+  assert.equal(
+    shouldSyncGtfs(
+      { v: 2, st: "palo_alto", try_at: baseSec },
+      baseSec + 31 * 60,
+      "20261224",
+      "palo_alto"
+    ),
     true
   );
 
-  // Warm valid cache skips sync until 7 days pass
+  // Legacy v1 state respects try_at backoff before upgrading to v2 (prevents outage hammering)
+  const legacyV1 = {
+    v: 1,
+    st: "san_francisco",
+    ok_at: baseSec,
+    try_at: baseSec,
+    wn: "",
+    ws: "420:102:C:15:J",
+    en: "",
+    es: "",
+  };
+  assert.equal(shouldSyncGtfs(legacyV1, baseSec + 3600, "20261224", "san_francisco"), false);
+  assert.equal(
+    shouldSyncGtfs(legacyV1, baseSec + GTFS_RETRY_BACKOFF_SEC, "20261224", "san_francisco"),
+    true
+  );
+
+  // Warm valid v2 cache skips sync until 7 days pass
   assert.equal(shouldSyncGtfs(validState, baseSec + 86400, "20261225"), false);
   assert.equal(shouldSyncGtfs(validState, baseSec + GTFS_REFRESH_SEC, "20261231"), true);
 
@@ -1297,7 +1454,87 @@ test("shouldSyncGtfs enforces cold sync, 6h failure backoff, 7d cadence, and fee
 
   // Switching station invalidates cached Sunnyvale state immediately even within 6h backoff
   assert.equal(shouldSyncGtfs(validState, baseSec + 60, "20261224", "palo_alto"), true);
-  assert.equal(unpackScheduleState(validState, "palo_alto"), null);
+  assert.equal(await unpackScheduleState(validState, "palo_alto"), null);
+});
+
+test("Audit regressions: DST day-shift, post-midnight dedup, 23:58/23:59 webhook window, weather-local sun_line, and dynamic station weather coords", async () => {
+  // 1. Fall-back DST Sunday 00:30 PDT: next morning is Monday (weekday train 101 at 4:57 AM), NOT weekend 601
+  const fallBackLate = new Date("2026-11-01T23:50:00-08:00"); // Sun 11:50 PM PST
+  const nextNb = getScheduledDepartures("nb", fallBackLate, 4);
+  assert.equal(
+    nextNb[0].train,
+    "101",
+    "Monday first train after Fall Back Sunday must be weekday 101"
+  );
+
+  // 2. Post-midnight live train 174 (delayed to 12:32 AM) is not duplicated by yesterday's dayOffset=-1 schedule entry
+  const afterMidnight = new Date("2026-12-25T00:25:00-08:00"); // Fri 12:25 AM PST (Thu night 174 at 1468 = 00:28)
+  const postMidnightFill = getScheduledDepartures("sb", afterMidnight, 4, new Set(["174"]));
+  assert.ok(
+    !postMidnightFill.some((r) => r.train === "174"),
+    "excludeTrains must also exclude dayOffset=-1 post-midnight trains"
+  );
+
+  // 3. 23:58 weekday train 172 (1438m) triggers shouldPushWebhook at 00:01 PST (+3m elapsed)
+  assert.equal(shouldPushWebhook(new Date("2026-12-25T00:01:00-08:00")), true);
+
+  // 4. Custom weather_location sun_line uses weather-local current.time, not Pacific minOfDay
+  const nowPartsPacificMorning = getPacificParts(new Date("2026-12-24T08:00:00-08:00")); // 8:00 AM PST
+  const londonEveningWx = parseOpenMeteo(
+    JSON.stringify({
+      current: { time: "2026-12-24T17:30", temperature_2m: 9, weather_code: 0, is_day: 0 },
+      hourly: { temperature_2m: Array(24).fill(9) },
+      daily: {
+        temperature_2m_max: [11],
+        temperature_2m_min: [5],
+        precipitation_probability_max: [10],
+        sunset: ["2026-12-24T15:56"],
+        sunrise: ["2026-12-24T08:05", "2026-12-25T08:06"],
+      },
+    }),
+    nowPartsPacificMorning,
+    "51.51, -0.13",
+    true
+  );
+  assert.equal(
+    londonEveningWx.sun_line,
+    "Sunrise 08:06",
+    "Non-Pacific location must compare current.time against sunset"
+  );
+
+  // Pre-sunrise morning shows today's sunrise instead of evening sunset
+  const preSunriseWx = parseOpenMeteo(
+    JSON.stringify({
+      current: { time: "2026-12-24T06:15", temperature_2m: 48, weather_code: 0, is_day: 0 },
+      hourly: { temperature_2m: Array(24).fill(55) },
+      daily: {
+        temperature_2m_max: [62],
+        temperature_2m_min: [44],
+        precipitation_probability_max: [5],
+        sunset: ["2026-12-24T16:55"],
+        sunrise: ["2026-12-24T07:20", "2026-12-25T07:21"],
+      },
+    }),
+    getPacificParts(new Date("2026-12-24T06:15:00-08:00")),
+    "Sunnyvale, CA",
+    false
+  );
+  assert.equal(preSunriseWx.sun_line, "Sunrise 7:20a");
+
+  // 5. buildBoardPayload uses selected station's coordinates for Open-Meteo (not hardcoded Sunnyvale)
+  const urls = [];
+  const paBoard = await buildBoardPayload({
+    stationId: "palo_alto",
+    now: new Date("2026-12-24T08:00:00-08:00"),
+    fetchImpl: async (url) => {
+      urls.push(String(url));
+      return new Response("offline", { status: 503 });
+    },
+  });
+  assert.equal(paBoard.station, "Palo Alto");
+  assert.equal(paBoard.zone, "Zone 3");
+  const wxReq = urls.find((u) => u.includes("open-meteo.com"));
+  assert.ok(wxReq?.includes("latitude=37.4435&longitude=-122.1646"));
 });
 
 test("CALTRAIN_STATIONS catalog, resolveStation, and parseWeatherLocation invariants", () => {
@@ -1355,13 +1592,14 @@ test("LIVE Trillium GTFS zip integration test (runs when API_511_KEY or LIVE_GTF
   const todayYmd = getPacificParts(new Date()).yyyymmdd;
   const parsed = await parseCaltrainGtfsZip(bytes, todayYmd);
   assert.equal(validateSchedule(parsed), true);
-  const packed = packScheduleState(parsed, {
+  const packed = await packScheduleState(parsed, {
     ok_at: Math.floor(Date.now() / 1000),
     try_at: Math.floor(Date.now() / 1000),
     etag: res.headers.get("etag") || "",
   });
   assert.ok(packed);
-  assert.ok(Buffer.byteLength(JSON.stringify(packed), "utf8") < GTFS_STATE_MAX_BYTES);
+  assert.equal(packed.v, 2);
+  assert.ok(Buffer.byteLength(JSON.stringify(packed), "utf8") < 1200);
 });
 
 test("LIVE 511 API integration test (runs when API_511_KEY env var is set)", async (t) => {

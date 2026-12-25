@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
   "files": {
-    "ignore": ["node_modules", "**/_build", "**/bin", "package-lock.json", "worker/src/schedule.js"]
+    "ignore": [
+      "node_modules",
+      "**/_build",
+      "**/bin",
+      "package-lock.json",
+      "src/config/schedule.js",
+      "caltrain-minimal-focus/src/transform.js"
+    ]
   },
   "formatter": {
     "enabled": true,
