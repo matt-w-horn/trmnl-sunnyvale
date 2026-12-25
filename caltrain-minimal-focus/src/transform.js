@@ -239,6 +239,9 @@ function getPacificParts(date) {
   const hour = Number(parts.hour);
   const minute = Number(parts.minute);
   return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
     weekday: parts.weekday,
     hour,
     minute,
@@ -247,8 +250,20 @@ function getPacificParts(date) {
   };
 }
 
+function isCaltrainHoliday(month, day, weekday) {
+  if (month === 1 && day === 1) return true;
+  if (month === 7 && day === 4) return true;
+  if (month === 12 && day === 25) return true;
+  if (month === 5 && weekday === "Mon" && day >= 25) return true;
+  if (month === 9 && weekday === "Mon" && day <= 7) return true;
+  if (month === 11 && weekday === "Thu" && day >= 22 && day <= 28) return true;
+  return false;
+}
+
 function isWeekendSchedule(parts) {
-  return parts.weekday === "Sat" || parts.weekday === "Sun" || SCHEDULE.holidays.includes(parts.yyyymmdd);
+  if (parts.weekday === "Sat" || parts.weekday === "Sun") return true;
+  if (SCHEDULE.holidays.includes(parts.yyyymmdd)) return true;
+  return isCaltrainHoliday(parts.month, parts.day, parts.weekday);
 }
 
 function timeParts12(totalMinutes) {
@@ -557,7 +572,7 @@ function cleanRows(list) {
 }
 
 function mapWmoWeather(code, isDay) {
-  const c = Number(code);
+  const c = code == null ? Number.NaN : Number(code);
   if (c === 0) return { cond: "Clear", icon: isDay ? "sun" : "moon" };
   if (c === 1) return { cond: "Mostly Clear", icon: isDay ? "sun" : "moon" };
   if (c === 2) return { cond: "Partly Cloudy", icon: "partly_cloudy" };
@@ -609,10 +624,12 @@ function parseOpenMeteo(rawText, nowParts) {
   const todaySunsetIso = daily.sunset?.[0];
   const todaySunriseIso = daily.sunrise?.[0];
   const tomorrowSunriseIso = daily.sunrise?.[1] || todaySunriseIso;
+  const sunsetFmt = formatLocalIsoTime(todaySunsetIso);
+  const sunriseFmt = formatLocalIsoTime(tomorrowSunriseIso);
   const sunsetMin = localIsoMinutes(todaySunsetIso);
-  let sunLine = todaySunsetIso ? `Sunset ${formatLocalIsoTime(todaySunsetIso)}` : "Sunnyvale, CA";
-  if (sunsetMin != null && nowParts.minOfDay > sunsetMin && tomorrowSunriseIso) {
-    sunLine = `Sunrise ${formatLocalIsoTime(tomorrowSunriseIso)}`;
+  let sunLine = sunsetFmt ? `Sunset ${sunsetFmt}` : "Sunnyvale, CA";
+  if (sunsetMin != null && nowParts.minOfDay > sunsetMin && sunriseFmt) {
+    sunLine = `Sunrise ${sunriseFmt}`;
   }
 
   const temps = hourly.temperature_2m || [];

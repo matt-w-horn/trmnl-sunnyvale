@@ -92,11 +92,14 @@ export default {
         now,
         timeoutMs: 4000,
       });
-      await fetch(env.TRMNL_WEBHOOK_URL, {
+      const res = await fetch(env.TRMNL_WEBHOOK_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ merge_variables: payload }),
       });
+      if (!res.ok) {
+        throw new Error(`TRMNL webhook push failed with HTTP ${res.status}`);
+      }
     };
 
     if (ctx && typeof ctx.waitUntil === "function") {

@@ -230,6 +230,9 @@ function getPacificParts(date) {
   const hour = Number(parts.hour);
   const minute = Number(parts.minute);
   return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
     weekday: parts.weekday,
     hour,
     minute,
@@ -238,8 +241,20 @@ function getPacificParts(date) {
   };
 }
 
+function isCaltrainHoliday(month, day, weekday) {
+  if (month === 1 && day === 1) return true;
+  if (month === 7 && day === 4) return true;
+  if (month === 12 && day === 25) return true;
+  if (month === 5 && weekday === "Mon" && day >= 25) return true;
+  if (month === 9 && weekday === "Mon" && day <= 7) return true;
+  if (month === 11 && weekday === "Thu" && day >= 22 && day <= 28) return true;
+  return false;
+}
+
 function isWeekendSchedule(parts) {
-  return parts.weekday === "Sat" || parts.weekday === "Sun" || SCHEDULE.holidays.includes(parts.yyyymmdd);
+  if (parts.weekday === "Sat" || parts.weekday === "Sun") return true;
+  if (SCHEDULE.holidays.includes(parts.yyyymmdd)) return true;
+  return isCaltrainHoliday(parts.month, parts.day, parts.weekday);
 }
 
 function formatTime12(totalMinutes, withAmPm = false) {
