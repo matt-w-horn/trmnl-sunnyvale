@@ -41,17 +41,15 @@ export const ServiceSpec = Object.freeze(
       code: "E",
       type: "express",
       label: "Express",
-      short: "Exp",
       badge: "5",
     },
     [ServiceCode.LIMITED]: {
       code: "L",
       type: "limited",
       label: "Limited",
-      short: "Lim",
       badge: "4",
     },
-    [ServiceCode.LOCAL]: { code: "C", type: "local", label: "Local", short: "Loc", badge: "1" },
+    [ServiceCode.LOCAL]: { code: "C", type: "local", label: "Local", badge: "1" },
   })
 );
 /** @typedef {typeof ServiceSpec[keyof typeof ServiceSpec]} ServiceInfo */
@@ -64,6 +62,15 @@ export const Destination = Object.freeze({
   GILROY: "Gilroy",
 });
 /** @typedef {typeof Destination[keyof typeof Destination]} DestinationValue */
+
+/** @type {Readonly<Record<DestinationValue, string>>} */
+export const DestinationName = Object.freeze({
+  [Destination.SF]: "San Francisco",
+  [Destination.SJ]: "San Jose",
+  [Destination.NONSTOP]: "Nonstop",
+  [Destination.TAMIEN]: "Tamien",
+  [Destination.GILROY]: "Gilroy",
+});
 
 /** @type {Readonly<Record<string, string>>} */
 export const DestCode = Object.freeze({

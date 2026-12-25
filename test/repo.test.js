@@ -331,17 +331,23 @@ test("Worker buildBoardPayload and Serverless transform.js produce identical out
     }));
   assert.deepEqual(pick(serverlessOut.nb), pick(workerOut.nb));
   assert.deepEqual(pick(serverlessOut.sb), pick(workerOut.sb));
-  // Express 507 at 7:32 AM (50m) -> Arr SF 8:22a; next Local 111 delayed +6m to 7:48 AM (64m) -> Arr SF 8:52a (+30m)
-  assert.equal(serverlessOut.nb[0].arr_line, "Arr SF 8:22a");
-  assert.equal(serverlessOut.nb[0].miss_line, "If missed: SF 8:52a (+30m)");
-  assert.equal(serverlessOut.nb[1].follow_arr, "→8:52a");
-  // Canceled SB hero 404 shows no arr_line, "Canc" follow_arr, and "Next: SJ ..." miss_line
+  // Express 507 at 7:32 AM (50 min) -> Arrives 8:22 AM; next Local 111 delayed +6 min to 7:48 AM (64 min) -> Arrives 8:52 AM (+30 min)
+  assert.equal(serverlessOut.nb[0].hero_sub, "Express 507 · 50 min");
+  assert.equal(serverlessOut.nb[0].arr_line, "Arrives 8:22 AM");
+  assert.equal(serverlessOut.nb[0].miss_line, "If missed: 8:52 AM (+30 min)");
+  assert.equal(serverlessOut.nb[1].hero_sub, "Local 111 · late +6 min");
+  assert.equal(serverlessOut.nb[1].follow_lbl, "Local");
+  assert.equal(serverlessOut.nb[1].follow_arr, "8:52a");
+  // Canceled SB hero 404 shows no arr_line, "Canceled" follow_arr, and plain "Next: ..." miss_line
   assert.equal(serverlessOut.sb[0].arr_line, "");
-  assert.equal(serverlessOut.sb[0].follow_arr, "Canc");
-  assert.match(serverlessOut.sb[0].miss_line, /^Next: (SJ|Tamien|Gilroy) /);
+  assert.equal(serverlessOut.sb[0].follow_arr, "Canceled");
+  assert.match(
+    serverlessOut.sb[0].miss_line,
+    /^Next: (?:(?:San Jose|Tamien|Gilroy) )?\d{1,2}:\d{2} [AP]M$/
+  );
 });
 
-test("caltrain-minimal-focus full.liquid references only real transform.js fields and handles every weather icon", async () => {
+test("caltrain-minimal-focus full.liquid references only real transform.js fields and enforces Stage 6D zero-aliasing & visual invariants", async () => {
   const liquid = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/full.liquid"), "utf8");
   const ctx = loadTransformSandbox("caltrain-minimal-focus/src/transform.js", async () => {
     throw new Error("offline");
@@ -401,10 +407,14 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
     ]) {
       assert.ok(Object.hasOwn(row, field), `Missing train field "${field}"`);
     }
+    assert.ok(
+      row.follow_lbl === "Express" || row.follow_lbl === "Limited" || row.follow_lbl === "Local",
+      `follow_lbl must be unabbreviated tier name, got "${row.follow_lbl}"`
+    );
   }
-  assert.match(sample.nb[0].arr_line, /^Arr SF \d{1,2}:\d{2}[ap]$/);
-  assert.match(sample.nb[0].miss_line, /^If missed: SF \d{1,2}:\d{2}[ap]/);
-  assert.match(sample.nb[1].follow_arr, /^→\d{1,2}:\d{2}[ap]$/);
+  assert.match(sample.nb[0].arr_line, /^Arrives \d{1,2}:\d{2} [AP]M$/);
+  assert.match(sample.nb[0].miss_line, /^If missed: \d{1,2}:\d{2} [AP]M/);
+  assert.match(sample.nb[1].follow_arr, /^\d{1,2}:\d{2}[ap]$/);
 
   // Guard against broken font fallbacks (TRMNL Framework 3.4 ships "Inter Variable", "TRMNL21", "TRMNL16")
   assert.ok(
@@ -414,9 +424,75 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
   assert.ok(liquid.includes('"Inter Variable"'), 'full.liquid must reference "Inter Variable"');
   assert.ok(liquid.includes('"TRMNL21"'), 'full.liquid must reference "TRMNL21"');
   assert.ok(liquid.includes('"TRMNL16"'), 'full.liquid must reference "TRMNL16"');
+
+  // Stage 6D anti-regression guards:
+  // 1. Even 48px header height (prevents 0.5px vertical drift on Zone pill & status pills)
+  assert.match(liquid, /\.mf-top\s*\{[^}]*height:\s*48px;/s, ".mf-top must be even 48px height");
+  // 2. Stippled Platinum Zone pill restored
+  assert.match(
+    liquid,
+    /\.mf-zone-pill\s*\{[^}]*background-image:\s*url\("data:image\/png;base64,[^"]+"\);[^}]*image-rendering:\s*pixelated;/s,
+    ".mf-zone-pill must use pixelated 2x2 Platinum stipple background"
+  );
+  // 3. Solid crisp 2px dividers (never dithered silver rules)
   assert.ok(
-    !/paint-order:\s*stroke/i.test(liquid),
-    "SVG badge numerals must not use outline halos"
+    !liquid.includes("mf-srule"),
+    "full.liquid must use crisp solid 2px dividers, not dithered mf-srule"
+  );
+  assert.match(
+    liquid,
+    /\.mf-vdiv::after\s*\{[^}]*width:\s*2px;[^}]*background:\s*#FFFFFF;/s,
+    ".mf-vdiv::after must be solid 2px #FFFFFF"
+  );
+  // 4. White numerals with black border (paint-order:stroke fill) on Orange Limited 4 and Champagne Local 1
+  const borderedBadgeMatches =
+    liquid.match(/paint-order:stroke fill" stroke="#000000" stroke-width="4\.5"/g) || [];
+  assert.equal(
+    borderedBadgeMatches.length,
+    4,
+    "Both NB & SB Limited 4 and Champagne Local 1 badges (4 total) must use white-with-black-border numerals"
+  );
+  // 5. Fixed 36px direction header keeps overnight / empty columns horizontally aligned
+  assert.match(
+    liquid,
+    /\.mf-dir-row\s*\{[^}]*height:\s*36px;/s,
+    ".mf-dir-row must have fixed 36px height"
+  );
+  // 6. Fixed integer hero time widths lock TRMNL16 AM/PM onto exact integer x (0 AA pixels)
+  assert.match(
+    liquid,
+    /\.mf-t-big--4\s*\{\s*width:\s*158px;\s*\}/,
+    "Missing integer .mf-t-big--4 width"
+  );
+  assert.match(
+    liquid,
+    /\.mf-t-big--5\s*\{\s*width:\s*202px;\s*\}/,
+    "Missing integer .mf-t-big--5 width"
+  );
+  // 7. Crisp 1-bit TRMNL21 Bold on follow-up times and weather daypart temps (zero AA on yellow pills)
+  assert.match(
+    liquid,
+    /\.mf-item-t\s*\{[^}]*font-family:\s*"TRMNL21"[^}]*-webkit-font-smoothing:\s*none;/s,
+    ".mf-item-t must use 1-bit TRMNL21 Bold"
+  );
+  assert.match(
+    liquid,
+    /\.mf-wx-item-t\s*\{[^}]*font-family:\s*"TRMNL21"[^}]*-webkit-font-smoothing:\s*none;/s,
+    ".mf-wx-item-t must use 1-bit TRMNL21 Bold"
+  );
+  // 8. Unified <rect>-only crispEdges 13x12 arrival-stop icon in both hero & follow-ups (4 total)
+  const arrIconMatches = liquid.match(/viewBox="0 0 13 12" shape-rendering="crispEdges"/g) || [];
+  assert.equal(
+    arrIconMatches.length,
+    4,
+    "Unified 13x12 crispEdges arrival-stop icon must appear on NB/SB hero and NB/SB follow-up rows (4 total)"
+  );
+  // 9. Image 4 of 7 18x18 follow-up markers restored
+  const marker18Matches = liquid.match(/width="18" height="18" viewBox="0 0 18 18"/g) || [];
+  assert.equal(
+    marker18Matches.length,
+    6,
+    "Follow-up rows must use 18x18 markers (3 tiers x 2 columns)"
   );
 
   // Every weather icon emitted by transform.js is explicitly handled (or rendered by the sun else branch)
@@ -857,8 +933,11 @@ test("caltrain-minimal-focus transform.js applies station, light theme, 24h cloc
   assert.equal(out.nb[0].dep, "07:38");
   assert.equal(out.nb[0].mer, "");
   assert.equal(out.nb[0].dep_short, "07:38");
-  // Non-Sunnyvale without cached GTFS meta must NOT invent Sunnyvale's 50m duration or double spaces
-  assert.equal(out.nb[0].hero_sub, "Express 507 · to SF");
+  // Non-Sunnyvale without cached GTFS meta must NOT invent Sunnyvale's 50m duration or arrival time
+  assert.equal(out.nb[0].hero_sub, "Express 507");
+  assert.equal(out.nb[0].arr_line, "");
+  assert.equal(out.nb[0].follow_arr, "");
+  assert.equal(out.nb[0].miss_line, "");
   assert.equal(out.wx.now, "12°");
   assert.equal(out.wx.sun_line, "Sunset 16:55");
   assert.equal(out.alert.active, true);
@@ -901,6 +980,39 @@ test("caltrain-minimal-focus transform.js applies station, light theme, 24h cloc
     "SF terminal fetches SB"
   );
   assert.equal(sfOut.sb.length, 0, "Non-Sunnyvale cold offline must not leak Sunnyvale trains");
+
+  // Terminal station Gilroy skips SB 511 fetch and marks SB as Terminus
+  const gilroyUrls = [];
+  const ctxGilroy = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url) => {
+      gilroyUrls.push(String(url));
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso }
+  );
+  const gilroyOut = JSON.parse(
+    JSON.stringify(
+      await ctxGilroy.run({
+        trmnl: {
+          plugin_settings: {
+            custom_fields_values: { station: "gilroy", api_key: "test-key" },
+          },
+        },
+      })
+    )
+  );
+  assert.equal(gilroyOut.station, "Gilroy");
+  assert.equal(gilroyOut.zone, "Zone 6");
+  assert.equal(gilroyOut.sb_empty_label, "Terminus");
+  assert.ok(
+    !gilroyUrls.some((u) => u.includes("stopCode=70322")),
+    "Gilroy terminal skips SB fetch"
+  );
+  assert.ok(
+    gilroyUrls.some((u) => u.includes("stopCode=70321")),
+    "Gilroy terminal fetches NB"
+  );
 
   // South-of-SJ station (San Jose Diridon) labels SB as ↓ Gilroy
   const sjOut = JSON.parse(
@@ -1022,5 +1134,24 @@ test("All plugin settings.yml files define required TRMNL fields and no_screen_p
       /^refresh_interval:\s+\d+/m,
       `${dir}/src/settings.yml missing refresh_interval`
     );
+  }
+});
+
+test("Every preview image referenced in README.md exists and is an 800x480 PNG", () => {
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const refs = [...new Set([...readme.matchAll(/\((previews\/[^)]+\.png)\)/g)].map((m) => m[1]))];
+  assert.ok(
+    refs.length >= 8,
+    `Expected at least 8 preview PNG links in README.md, got ${refs.length}`
+  );
+  for (const rel of refs) {
+    const abs = path.join(ROOT, rel);
+    assert.ok(fs.existsSync(abs), `README.md links missing preview file: ${rel}`);
+    const buf = fs.readFileSync(abs);
+    assert.equal(buf.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", `${rel} is not a PNG`);
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    assert.equal(width, 800, `${rel} width must be 800px, got ${width}`);
+    assert.equal(height, 480, `${rel} height must be 480px, got ${height}`);
   }
 });

@@ -147,7 +147,7 @@ export class ClockFormatter {
    */
   formatLocalIsoTime(isoLocal, use24h = false) {
     const mins = this.localIsoMinutes(isoLocal);
-    return mins == null ? "" : this.timeParts(mins, use24h).short;
+    return mins == null ? "" : this.timeParts(mins, use24h).full;
   }
 }
 

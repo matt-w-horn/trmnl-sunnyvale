@@ -340,7 +340,7 @@ test("parseStopMonitoring handles BOM, Siri wrapper, single-object visit, dwell 
   assert.equal(multi[0].hero_sub, "Local 111 · Canceled");
   assert.equal(multi[1].train, "409");
   assert.equal(multi[1].delay, 6);
-  assert.match(multi[1].hero_sub, /\+6m/);
+  assert.match(multi[1].hero_sub, /\+6 min/);
 });
 
 test("Weekday peak schedule matches Sunnyvale 7:25 AM verified departures", () => {
@@ -590,11 +590,11 @@ test("parseOpenMeteo formats daytime Sunset, nighttime Sunrise, peak midday temp
   assert.equal(evening.cond, "Light Drizzle");
   assert.equal(evening.icon, "rain");
   assert.equal(evening.rain_warn, true);
-  assert.equal(evening.sun_line, "Sunrise 7:20a");
+  assert.equal(evening.sun_line, "Sunrise 7:20 AM");
   assert.equal(evening.parts[1].peak, true);
 
   const midday = parseOpenMeteo(raw, { minOfDay: 12 * 60 });
-  assert.equal(midday.sun_line, "Sunset 4:55p");
+  assert.equal(midday.sun_line, "Sunset 4:55 PM");
 });
 
 test("computeNextRefreshSeconds coalesces peak pairs, enforces 10m debounce, and sleeps overnight", () => {
@@ -804,7 +804,7 @@ test("Full 24-hour 5-minute invariant sweep (288 weekday + 288 weekend ticks)", 
         `${label} tick ${tick}: payload exceeds 4500 bytes`
       );
 
-      for (const row of [...board.nb, ...board.sb]) {
+      for (const [idx, row] of [...board.nb.entries(), ...board.sb.entries()]) {
         assert.match(row.dep, depRe, `${label} tick ${tick}: bad dep ${row.dep}`);
         assert.ok(row.mer === "AM" || row.mer === "PM", `${label} tick ${tick}: bad mer`);
         assert.match(
@@ -813,13 +813,31 @@ test("Full 24-hour 5-minute invariant sweep (288 weekday + 288 weekend ticks)", 
           `${label} tick ${tick}: bad dep_short ${row.dep_short}`
         );
         assert.ok(
-          row.hero_sub.length > 0 && row.hero_sub.length <= 28,
+          row.hero_sub.length > 0 && row.hero_sub.length <= 30,
           `${label} tick ${tick}: hero_sub overflow "${row.hero_sub}"`
         );
         assert.ok(
-          row.follow_lbl.length > 0 && row.follow_lbl.length <= 16,
-          `${label} tick ${tick}: follow_lbl overflow "${row.follow_lbl}"`
+          row.follow_lbl === "Express" ||
+            row.follow_lbl === "Limited" ||
+            row.follow_lbl === "Local",
+          `${label} tick ${tick}: unexpected follow_lbl "${row.follow_lbl}"`
         );
+        assert.match(
+          row.arr_line,
+          /^Arrives (?:(?:Tamien|Gilroy) )?\d{1,2}:\d{2} [AP]M$/,
+          `${label} tick ${tick}: bad arr_line "${row.arr_line}"`
+        );
+        assert.match(
+          row.follow_arr,
+          depShortRe,
+          `${label} tick ${tick}: bad follow_arr "${row.follow_arr}"`
+        );
+        if (idx === 0) {
+          assert.ok(
+            row.miss_line.length > 0 && row.miss_line.length <= 30,
+            `${label} tick ${tick}: miss_line overflow "${row.miss_line}"`
+          );
+        }
       }
 
       const fire = shouldPushWebhook(now, { windowMin: 5 });
@@ -933,7 +951,8 @@ test("parseStopMonitoring handles hostile 511 payloads, boundaries, deduplicatio
     ]
   );
   assert.equal(rows[3].dur, "64m", "Unknown NB local train uses sensible default duration");
-  assert.equal(rows[4].follow_lbl, "Loc 113 +45m");
+  assert.equal(rows[4].follow_lbl, "Local");
+  assert.equal(rows[4].hero_sub, "Local 113 · late +45 min");
 });
 
 test("parseServiceAlerts handles BOM, lowercase GTFS-RT, ActivePeriods, facility filters, and truncation", () => {
@@ -1497,7 +1516,7 @@ test("Audit regressions: DST day-shift, post-midnight dedup, 23:58/23:59 webhook
     "Sunnyvale, CA",
     false
   );
-  assert.equal(preSunriseWx.sun_line, "Sunrise 7:20a");
+  assert.equal(preSunriseWx.sun_line, "Sunrise 7:20 AM");
 
   // 5. buildBoardPayload uses selected station's coordinates for Open-Meteo (not hardcoded Sunnyvale)
   const urls = [];
@@ -1513,6 +1532,210 @@ test("Audit regressions: DST day-shift, post-midnight dedup, 23:58/23:59 webhook
   assert.equal(paBoard.zone, "Zone 3");
   const wxReq = urls.find((u) => u.includes("open-meteo.com"));
   assert.ok(wxReq?.includes("latitude=37.4435&longitude=-122.1646"));
+});
+
+test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps, short-turn Next, canceled chains, 24h, midnight, and weather extremes", async () => {
+  const fixedNow = new Date("2026-12-24T15:25:00Z"); // 7:25 AM PST Thu
+  const mkVisit = (train, lineRef, aimedIso, expectedIso, dest = "San Francisco", status = "") => ({
+    MonitoredVehicleJourney: {
+      LineRef: lineRef,
+      FramedVehicleJourneyRef: { DatedVehicleJourneyRef: train },
+      DestinationName: dest,
+      MonitoredCall: {
+        AimedDepartureTime: aimedIso,
+        ExpectedDepartureTime: expectedIso || aimedIso,
+        ...(status ? { DepartureStatus: status } : {}),
+      },
+    },
+  });
+  const wrapSiri = (visits) =>
+    JSON.stringify({
+      ServiceDelivery: { StopMonitoringDelivery: { MonitoredStopVisit: visits } },
+    });
+
+  // 1. Express overtakes Local (negative deltaMin = -6 min), simultaneous arrival (0 min), and 1h+ gaps
+  const overtakeNb = wrapSiri([
+    // Local 111 (64m) at 7:30 -> arrives 8:34 AM
+    mkVisit("111", "Local Weekday", "2026-12-24T15:30:00Z", "2026-12-24T15:30:00Z"),
+    // Express 507 (50m) at 7:38 -> arrives 8:28 AM (-6 min faster!)
+    mkVisit("507", "Express", "2026-12-24T15:38:00Z", "2026-12-24T15:38:00Z"),
+  ]);
+  // 2. Hero terminates at Tamien, next train goes to San Jose (dest mismatch -> "Next: San Jose ...")
+  const shortTurnSb = wrapSiri([
+    mkVisit("124", "Local Weekday", "2026-12-24T15:30:00Z", "2026-12-24T15:30:00Z", "Tamien"),
+    mkVisit(
+      "126",
+      "Local Weekday",
+      "2026-12-24T16:00:00Z",
+      "2026-12-24T16:00:00Z",
+      "San Jose Diridon"
+    ),
+  ]);
+  const b1 = await buildBoardPayload({
+    apiKey: "k",
+    now: fixedNow,
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes("stopCode=70221")) return new Response(overtakeNb, { status: 200 });
+      if (u.includes("stopCode=70222")) return new Response(shortTurnSb, { status: 200 });
+      return new Response("offline", { status: 503 });
+    },
+  });
+  assert.equal(b1.nb[0].arr_line, "Arrives 8:34 AM");
+  assert.equal(b1.nb[0].miss_line, "If missed: 8:28 AM (-6 min)");
+  assert.equal(b1.nb[1].follow_lbl, "Express");
+  assert.equal(b1.nb[1].follow_arr, "8:28a");
+  assert.match(b1.sb[0].hero_sub, /Tamien$/);
+  assert.match(b1.sb[0].arr_line, /^Arrives Tamien /);
+  assert.match(b1.sb[0].miss_line, /^Next: San Jose /);
+
+  // 3. Simultaneous arrival (0 min -> "(same)"), +60 min ("(+1 hr)"), +75 min ("(+1h 15m)"), +240 min (no delta tag)
+  const sameNb = wrapSiri([
+    mkVisit("111", "Local Weekday", "2026-12-24T15:30:00Z", "2026-12-24T15:30:00Z"), // +64m -> 8:34 AM
+    mkVisit("507", "Express", "2026-12-24T15:44:00Z", "2026-12-24T15:44:00Z"), // +50m -> 8:34 AM (same!)
+  ]);
+  const hrSb = wrapSiri([
+    mkVisit(
+      "902",
+      "Local Weekday",
+      "2026-12-24T15:30:00Z",
+      "2026-12-24T15:30:00Z",
+      "San Jose Diridon"
+    ),
+    mkVisit(
+      "904",
+      "Local Weekday",
+      "2026-12-24T16:30:00Z",
+      "2026-12-24T16:30:00Z",
+      "San Jose Diridon"
+    ), // +60m exact
+  ]);
+  const b2 = await buildBoardPayload({
+    apiKey: "k",
+    now: fixedNow,
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes("stopCode=70221")) return new Response(sameNb, { status: 200 });
+      if (u.includes("stopCode=70222")) return new Response(hrSb, { status: 200 });
+      return new Response("offline", { status: 503 });
+    },
+  });
+  assert.equal(b2.nb[0].miss_line, "If missed: 8:34 AM (same)");
+  assert.equal(b2.sb[0].miss_line, "If missed: 8:45 AM (+1 hr)");
+
+  const hr15Sb = wrapSiri([
+    mkVisit(
+      "902",
+      "Local Weekday",
+      "2026-12-24T15:30:00Z",
+      "2026-12-24T15:30:00Z",
+      "San Jose Diridon"
+    ),
+    mkVisit(
+      "904",
+      "Local Weekday",
+      "2026-12-24T16:45:00Z",
+      "2026-12-24T16:45:00Z",
+      "San Jose Diridon"
+    ), // +75m
+  ]);
+  const b2b = await buildBoardPayload({
+    apiKey: "k",
+    now: fixedNow,
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes("stopCode=70222")) return new Response(hr15Sb, { status: 200 });
+      return new Response("offline", { status: 503 });
+    },
+  });
+  assert.equal(b2b.sb[0].miss_line, "If missed: 9:00 AM (+1h 15m)");
+
+  // 4. Hero canceled + 2nd train canceled -> skips 2nd train and points miss_line to 3rd running train
+  const skipCanceledNb = wrapSiri([
+    mkVisit("507", "Express", "2026-12-24T15:32:00Z", "2026-12-24T15:32:00Z", "SF", "cancelled"),
+    mkVisit("111", "Local", "2026-12-24T15:42:00Z", "2026-12-24T15:42:00Z", "SF", "cancelled"),
+    mkVisit("409", "Limited", "2026-12-24T15:57:00Z", "2026-12-24T15:57:00Z", "SF"),
+    mkVisit("113", "Local", "2026-12-24T16:12:00Z", "2026-12-24T16:12:00Z", "SF"),
+  ]);
+  // All 4 SB canceled -> miss_line empty, follow_arr = "Canceled"
+  const allCanceledSb = wrapSiri([
+    mkVisit("404", "Limited", "2026-12-24T15:43:00Z", "2026-12-24T15:43:00Z", "SJ", "cancelled"),
+    mkVisit("106", "Local", "2026-12-24T15:58:00Z", "2026-12-24T15:58:00Z", "SJ", "cancelled"),
+    mkVisit("506", "Express", "2026-12-24T16:09:00Z", "2026-12-24T16:09:00Z", "SJ", "cancelled"),
+    mkVisit("108", "Local", "2026-12-24T16:28:00Z", "2026-12-24T16:28:00Z", "SJ", "cancelled"),
+  ]);
+  const b3 = await buildBoardPayload({
+    apiKey: "k",
+    now: fixedNow,
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes("stopCode=70221")) return new Response(skipCanceledNb, { status: 200 });
+      if (u.includes("stopCode=70222")) return new Response(allCanceledSb, { status: 200 });
+      return new Response("offline", { status: 503 });
+    },
+  });
+  assert.equal(b3.nb[0].arr_line, "");
+  assert.equal(b3.nb[0].miss_line, "Next: 8:53 AM");
+  assert.equal(b3.nb[1].follow_lbl, "Local");
+  assert.equal(b3.nb[1].follow_arr, "Canceled");
+  assert.equal(b3.sb[0].miss_line, "");
+  assert.equal(b3.sb[1].follow_arr, "Canceled");
+  assert.equal(b3.sb[2].follow_lbl, "Express");
+
+  // 5. Midnight rollover (11:55 PM -> 12:35 AM -> arrives 1:39 AM; next morning gap > 180m omits delta)
+  const midnightBoard = await buildBoardPayload({
+    now: new Date("2026-12-24T23:55:00-08:00"),
+    forceFallback: true,
+  });
+  assert.equal(midnightBoard.nb[0].mer, "AM");
+  assert.match(midnightBoard.nb[0].arr_line, /^Arrives \d{1,2}:\d{2} AM$/);
+  assert.doesNotMatch(
+    midnightBoard.nb[0].miss_line,
+    /\(\+\d{3}/,
+    "Overnight >3h gap must not display bloated +300 min tag"
+  );
+
+  // 6. 24-hour clock mode across hero, arr_line, miss_line, follow_arr, and sun_line
+  const board24 = await buildBoardPayload({
+    now: fixedNow,
+    use24h: true,
+    forceFallback: true,
+  });
+  assert.equal(board24.nb[0].mer, "");
+  assert.match(board24.nb[0].dep, /^\d{2}:\d{2}$/);
+  assert.match(board24.nb[0].arr_line, /^Arrives \d{2}:\d{2}$/);
+  assert.match(board24.nb[0].miss_line, /^If missed: \d{2}:\d{2} \(\+\d+ min\)$/);
+  assert.match(board24.nb[1].follow_arr, /^\d{2}:\d{2}$/);
+
+  // 7. Weather boundary conditions: exact rain_warn threshold (29% false vs 30% true) and extreme negative/3-digit temps
+  const mkWx = (temp, hi, lo, rainPct) =>
+    parseOpenMeteo(
+      JSON.stringify({
+        current: { time: "2026-12-24T12:00", temperature_2m: temp, weather_code: 0, is_day: 1 },
+        hourly: { temperature_2m: Array(24).fill(temp) },
+        daily: {
+          temperature_2m_max: [hi],
+          temperature_2m_min: [lo],
+          precipitation_probability_max: [rainPct],
+          sunset: ["2026-12-24T16:55"],
+          sunrise: ["2026-12-24T07:20", "2026-12-25T07:21"],
+        },
+      }),
+      getPacificParts(fixedNow),
+      "Sunnyvale, CA",
+      false
+    );
+  assert.equal(mkWx(62, 72, 51, 29).rain_warn, false, "29% rain must not trigger rain_warn");
+  assert.equal(mkWx(62, 72, 51, 30).rain_warn, true, "30% rain must trigger rain_warn");
+  const cold = mkWx(-12.4, -4.6, -18.2, 0);
+  assert.equal(cold.now, "-12°");
+  assert.equal(cold.high, "-5°");
+  assert.equal(cold.low, "-18°");
+  const hot = mkWx(104.3, 108.7, 74.1, 100);
+  assert.equal(hot.now, "104°");
+  assert.equal(hot.high, "109°");
+  assert.equal(hot.rain, "100% rain");
+  assert.equal(hot.rain_warn, true);
 });
 
 test("CALTRAIN_STATIONS catalog, resolveStation, and parseWeatherLocation invariants", () => {

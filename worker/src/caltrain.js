@@ -138,16 +138,17 @@ export function shouldPushWebhook(
 }
 
 /**
- * @param {{ apiKey?: string, now?: Date | string | number, fetchImpl?: typeof fetch, timeoutMs?: number, forceFallback?: boolean, includeWeather?: boolean, schedule?: ScheduleData, stationId?: string, weatherLocation?: string, tempUnit?: string }} [opts]
+ * @param {{ apiKey?: string, now?: Date | string | number, fetchImpl?: typeof fetch, timeoutMs?: number, forceFallback?: boolean, includeWeather?: boolean, schedule?: ScheduleData, stationId?: string, use24h?: boolean, weatherLocation?: string, tempUnit?: string }} [opts]
  */
 export function buildBoardPayload({
   schedule = SCHEDULE,
   stationId = StationKey.SUNNYVALE,
+  use24h = false,
   ...rest
 } = {}) {
   const builder =
-    schedule === SCHEDULE && stationId === StationKey.SUNNYVALE
+    schedule === SCHEDULE && stationId === StationKey.SUNNYVALE && !use24h
       ? DEFAULT_BOARD
-      : new BoardBuilder({ schedule, stationId });
+      : new BoardBuilder({ schedule, stationId, use24h });
   return builder.build(rest);
 }
