@@ -13,7 +13,7 @@
     width: 800px;
     height: 480px;
     box-sizing: border-box;
-    padding: 18px 28px 18px 28px;
+    padding: 18px 24px 18px 24px;
     margin: 0;
     background: #000000;
     color: #FFFFFF;
@@ -34,6 +34,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     flex-shrink: 0;
   }
   .mf-brand {
@@ -41,12 +42,14 @@
     align-items: center;
     gap: 12px;
     height: 36px;
+    min-width: 0;
   }
   .mf-brand-text {
     display: inline-flex;
     align-items: center;
     gap: 10px;
     height: 36px;
+    min-width: 0;
   }
   .mf-city {
     font-family: "TRMNL21", sans-serif;
@@ -55,6 +58,9 @@
     letter-spacing: 0;
     line-height: 22px;
     color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .mf-zone-pill {
     display: inline-flex;
@@ -71,12 +77,14 @@
     line-height: 16px;
     border: 1px solid #FFFFFF;
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .mf-status-slot {
     height: 30px;
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
+    flex-shrink: 0;
   }
   .mf-status-live {
     display: inline-flex;
@@ -136,128 +144,176 @@
   }
   .mf-yel { color: #FFFF00; }
 
-  /* Symmetric 5-track grid: 196px Weather | 24px | 250px NB | 24px | 250px SB = 744px */
+  /* Symmetric 5-track grid: 176px Weather | 30px | 258px NB | 30px | 258px SB = 752px (14px | 2px | 14px gutters) */
   .mf-main {
-    width: 744px;
+    width: 752px;
     flex: 1;
     display: grid;
-    grid-template-columns: 196px 24px 250px 24px 250px;
+    grid-template-columns: 176px 30px 258px 30px 258px;
     padding-top: 16px;
     min-height: 0;
   }
   .mf-vdiv {
     position: relative;
-    width: 24px;
+    width: 30px;
     height: 100%;
   }
   .mf-vdiv::after {
     content: "";
     position: absolute;
-    top: 10px;
+    top: 4px;
     bottom: 2px;
-    left: 11px;
+    left: 14px;
     width: 2px;
     background: #FFFFFF;
   }
 
-  /* Left Weather Column (integer vertical layout prevents subpixel flex offsets) */
+  /* Left Weather Column (Swapped A2+: Top Hero | Centered Graph | Bottom 3-Row Forecast) */
   .mf-wx {
     display: flex;
     flex-direction: column;
+    min-width: 0;
   }
-  .mf-wx-top {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    height: 120px;
-  }
-  .mf-wx-row1 {
+  .mf-wx-top-blk { flex-shrink: 0; }
+  .mf-wx-hdr {
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 54px;
+    justify-content: space-between;
+    height: 36px;
+    margin-bottom: 6px;
   }
-  .mf-wx-temp {
+  .mf-wx-title--date {
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+  .mf-wx-hero-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 66px;
+    margin-bottom: 6px;
+    white-space: nowrap;
+  }
+  .mf-wx-big {
     font-family: "Inter Variable", sans-serif;
     -webkit-font-smoothing: antialiased;
-    font-size: 58px;
+    font-size: 74px;
     font-weight: 520;
     font-variation-settings: "wght" 520, "opsz" 32;
     font-optical-sizing: auto;
     font-feature-settings: "tnum" 1;
-    line-height: 54px;
-    letter-spacing: -0.02em;
+    line-height: 66px;
+    letter-spacing: -0.025em;
   }
-  .mf-wx-cond {
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 20px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .mf-wx-big--3 {
+    font-size: 56px;
+    line-height: 58px;
+    letter-spacing: -0.03em;
   }
-  .mf-wx-hilo {
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 20px;
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    white-space: nowrap;
-  }
-  .mf-wx-list {
-    margin-top: 44px;
-    border-top: 2px solid #FFFFFF;
-    padding-top: 12px;
+  .mf-wx-hl-stack {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    align-items: flex-end;
+    gap: 4px;
+    padding-bottom: 5px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
   }
-  .mf-wx-item {
-    display: grid;
-    grid-template-columns: 1fr 60px;
+  .mf-wx-sub {
+    font-family: "TRMNL16", sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mf-wx-mid-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    margin-top: 10px;
+    margin-bottom: 10px;
+    border-top: 2px solid #FFFFFF;
+    border-bottom: 2px solid #FFFFFF;
+    min-height: 0;
+  }
+  .mf-wx-spark-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .mf-wx-smeta {
+    display: flex;
     align-items: center;
-    height: 22px;
+    justify-content: space-between;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .mf-wx-rain-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .mf-wx-sun {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .mf-wx-axis {
+    display: flex;
+    justify-content: space-between;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 12px;
+    margin-top: 3px;
+  }
+  .mf-wx-offline-msg {
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    padding: 18px 0;
+  }
+  .mf-wx-3rows-bot {
+    flex-shrink: 0;
+    padding-top: 2px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mf-wx-3r {
+    display: grid;
+    grid-template-columns: 1fr 12px 42px;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
     font-family: "TRMNL16", sans-serif;
     font-size: 16px;
     font-weight: 700;
     line-height: 20px;
     white-space: nowrap;
   }
-  .mf-wx-item-t {
-    font-family: "TRMNL21", sans-serif;
-    -webkit-font-smoothing: none;
-    font-size: 21px;
-    font-weight: 700;
-    line-height: 22px;
-    text-align: right;
-  }
-  .mf-wx-foot {
-    margin-top: auto;
-    border-top: 2px solid #FFFFFF;
-    padding-top: 10px;
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 22px;
-    white-space: nowrap;
-    min-width: 0;
-  }
-  .mf-wx-foot > div {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .mf-wx-foot > div:last-child {
-    font-weight: 400;
-  }
+  .mf-wx-3r-t { text-align: right; }
 
-  /* Equal-width NB & SB Train Columns (250px each) */
+  /* Equal-width NB & SB Train Columns (258px each) */
   .mf-train {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    min-width: 0;
   }
   .mf-dir-row {
     display: flex;
@@ -283,7 +339,7 @@
     align-items: flex-end;
     gap: 0;
     height: 66px;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
     white-space: nowrap;
   }
   .mf-t-big {
@@ -310,7 +366,7 @@
   .mf-sub-block {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
   }
   .mf-sub {
     font-family: "TRMNL16", sans-serif;
@@ -321,101 +377,123 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .mf-arr-line {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 20px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .mf-miss-line {
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
-    font-weight: 400;
-    line-height: 20px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .mf-follow {
-    border-top: 2px solid #FFFFFF;
-    padding-top: 12px;
+
+  /* Compact 12px Vertical Route Track (up to 3 intermediate stops + terminus) */
+  .mf-track {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 0;
+    margin-top: 6px;
+  }
+  .mf-stop {
+    display: grid;
+    grid-template-columns: 14px 1fr auto;
+    align-items: center;
+    gap: 7px;
+    height: 18px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .mf-stop-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mf-stop-t { text-align: right; }
+
+  .mf-miss-line {
+    margin-top: 6px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Quiet All-12px Follow-Up Box with Pixel-Snapped 14x14 Markers */
+  .mf-follow {
+    border-top: 2px solid #FFFFFF;
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
   }
   .mf-item {
     display: grid;
-    grid-template-columns: 80px 18px 1fr;
+    grid-template-columns: 46px 14px 1fr;
     align-items: center;
     gap: 6px;
-    height: 22px;
+    height: 16px;
   }
   .mf-item-t {
-    font-family: "TRMNL21", sans-serif;
+    font-family: "TRMNL12", sans-serif;
     -webkit-font-smoothing: none;
-    font-size: 21px;
+    font-size: 12px;
     font-weight: 700;
-    line-height: 22px;
+    line-height: 14px;
     text-align: right;
     white-space: nowrap;
   }
   .mf-item-right {
-    display: grid;
-    grid-template-columns: 1fr 72px;
+    display: flex;
     align-items: center;
-    gap: 2px;
-    height: 22px;
+    justify-content: space-between;
+    gap: 6px;
+    height: 16px;
     min-width: 0;
   }
   .mf-item-svc {
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
     font-weight: 700;
-    line-height: 20px;
+    line-height: 14px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .mf-item-arr {
-    display: grid;
-    grid-template-columns: 13px 1fr;
+    display: inline-flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
+    flex-shrink: 0;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
     font-weight: 700;
-    line-height: 20px;
+    line-height: 14px;
     white-space: nowrap;
-    text-align: right;
   }
   .mf-item-arr--text {
-    display: block;
+    display: inline-block;
+    flex-shrink: 0;
     text-align: right;
-    font-family: "TRMNL16", sans-serif;
-    font-size: 16px;
+    font-family: "TRMNL12", sans-serif;
+    font-size: 12px;
     font-weight: 700;
-    line-height: 20px;
+    line-height: 14px;
     white-space: nowrap;
   }
 
   /* Alert banner compaction (integer pixel metrics throughout) */
   .mf-root--alert .mf-main { padding-top: 10px; }
-  .mf-root--alert .mf-wx-top { gap: 6px; height: 112px; }
-  .mf-root--alert .mf-wx-list { margin-top: 24px; padding-top: 10px; gap: 6px; }
-  .mf-root--alert .mf-wx-foot { padding-top: 8px; }
-  .mf-root--alert .mf-hero-time { height: 58px; margin-bottom: 5px; }
+  .mf-root--alert .mf-wx-hero-row { height: 58px; margin-bottom: 4px; }
+  .mf-root--alert .mf-wx-big { font-size: 66px; line-height: 58px; }
+  .mf-root--alert .mf-wx-big--3 { font-size: 52px; line-height: 52px; }
+  .mf-root--alert .mf-wx-mid-wrap { margin-top: 8px; margin-bottom: 8px; }
+  .mf-root--alert .mf-wx-3rows-bot { padding-top: 2px; gap: 7px; }
+  .mf-root--alert .mf-hero-time { height: 58px; margin-bottom: 4px; }
   .mf-root--alert .mf-t-big { font-size: 66px; line-height: 58px; }
   .mf-root--alert .mf-t-big--4 { width: 142px; }
   .mf-root--alert .mf-t-big--5 { width: 180px; }
   .mf-root--alert .mf-t-mer { padding-bottom: 4px; }
-  .mf-root--alert .mf-sub-block { gap: 3px; }
-  .mf-root--alert .mf-follow { padding-top: 8px; gap: 7px; }
+  .mf-root--alert .mf-sub-block { gap: 2px; }
+  .mf-root--alert .mf-track { margin-top: 3px; }
+  .mf-root--alert .mf-miss-line { margin-top: 4px; }
+  .mf-root--alert .mf-follow { padding-top: 8px; gap: 6px; }
 
   /* Purpose-tuned 4-ink BWRY Light Mode (Paper White ground, Black ink, Black-on-Yellow highlights) */
   .mf-root--light {
@@ -436,12 +514,11 @@
   .mf-root--light .mf-yel {
     background: #FFFF00;
     color: #000000;
-    padding: 0 3px;
+    padding: 0 2px;
     border-radius: 3px;
   }
   .mf-root--light .mf-vdiv::after { background: #000000; }
-  .mf-root--light .mf-wx-list,
-  .mf-root--light .mf-wx-foot,
+  .mf-root--light .mf-wx-mid-wrap { border-color: #000000; }
   .mf-root--light .mf-follow { border-top-color: #000000; }
 </style>
 
@@ -451,13 +528,21 @@
 {% if theme == "light" %}{% assign is_light = true %}{% endif %}
 {% if is_light %}
   {% assign fg = "#000000" %}
+  {% assign bg = "#FFFFFF" %}
+  {% assign olive_pat = "pat-olive-light" %}
+  {% assign olive_cap = "#000000" %}
+  {% assign sun_dome = "#000000" %}
 {% else %}
   {% assign fg = "#FFFFFF" %}
+  {% assign bg = "#000000" %}
+  {% assign olive_pat = "pat-olive-dark" %}
+  {% assign olive_cap = "#FFFF00" %}
+  {% assign sun_dome = "#FFFF00" %}
 {% endif %}
 
 <div class="layout mf-layout">
   <div class="mf-root{% if is_light %} mf-root--light{% endif %}{% if alert.active %} mf-root--alert{% endif %}">
-    <!-- Shared 2x2 4-ink BWRY Dither Patterns: Orange (50R/50Y), Champagne (50Y/50W), Platinum (75W/25B) -->
+    <!-- Shared 2x2 4-ink BWRY Dither Patterns: Orange, Champagne, Platinum, and Adaptive Olive Rain -->
     <svg width="0" height="0" style="position:absolute" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <pattern id="pat-orange" width="2" height="2" patternUnits="userSpaceOnUse">
@@ -477,6 +562,18 @@
           <rect x="1" y="0" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
           <rect x="0" y="1" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
           <rect x="1" y="1" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+        </pattern>
+        <pattern id="pat-olive-dark" width="2" height="2" patternUnits="userSpaceOnUse">
+          <rect x="0" y="0" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+          <rect x="1" y="0" width="1" height="1" fill="#FFFFFF" shape-rendering="crispEdges" />
+          <rect x="0" y="1" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+          <rect x="1" y="1" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+        </pattern>
+        <pattern id="pat-olive-light" width="2" height="2" patternUnits="userSpaceOnUse">
+          <rect x="0" y="0" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+          <rect x="1" y="1" width="1" height="1" fill="#FFFF00" shape-rendering="crispEdges" />
+          <rect x="1" y="0" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
+          <rect x="0" y="1" width="1" height="1" fill="#000000" shape-rendering="crispEdges" />
         </pattern>
       </defs>
     </svg>
@@ -519,38 +616,39 @@
 
     <!-- Main 3-Column Body -->
     <div class="mf-main">
-      <!-- Column 1: Local Weather -->
+      <!-- Column 1: Local Weather (Swapped A2+: Hero | Centered Sparkline + Adaptive Olive Rain | 3-Row Forecast) -->
       <div class="mf-wx">
-        <div class="mf-wx-top">
-          <div class="mf-wx-row1">
+        <div class="mf-wx-top-blk">
+          <div class="mf-wx-hdr">
+            <span class="mf-wx-title--date">{{ wx.date_label | default: "Weather" }}</span>
             {% if wx.icon == "rain" %}
-            <svg width="44" height="44" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <path d="M12 24h21a7 7 0 0 0 1-14 10 10 0 0 0-19-2A6.5 6.5 0 0 0 12 24Z" fill="url(#pat-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.6{% else %}2{% endif %}" />
-              <line x1="14" y1="29" x2="11" y2="39" stroke="{% if is_light %}#000000{% else %}#FFFF00{% endif %}" stroke-width="3.6" stroke-linecap="round" />
-              <line x1="23" y1="29" x2="20" y2="39" stroke="{% if is_light %}#000000{% else %}#FFFF00{% endif %}" stroke-width="3.6" stroke-linecap="round" />
-              <line x1="32" y1="29" x2="29" y2="39" stroke="{% if is_light %}#000000{% else %}#FFFF00{% endif %}" stroke-width="3.6" stroke-linecap="round" />
+            <svg width="36" height="36" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 24h21a7 7 0 0 0 1-14 10 10 0 0 0-19-2A6.5 6.5 0 0 0 12 24Z" fill="url(#pat-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.4{% else %}2{% endif %}" />
+              <line x1="14" y1="29" x2="11" y2="39" stroke="{{ fg }}" stroke-width="3.6" stroke-linecap="round" />
+              <line x1="23" y1="29" x2="20" y2="39" stroke="{{ fg }}" stroke-width="3.6" stroke-linecap="round" />
+              <line x1="32" y1="29" x2="29" y2="39" stroke="{{ fg }}" stroke-width="3.6" stroke-linecap="round" />
             </svg>
             {% elsif wx.icon == "partly_cloudy" %}
-            <svg width="44" height="44" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+            <svg width="36" height="36" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
               <circle cx="17" cy="17" r="9" fill="#FFFF00"{% if is_light %} stroke="#000000" stroke-width="2"{% endif %} />
-              <path d="M15 33h19a6.5 6.5 0 0 0 1-13 9 9 0 0 0-17-2 6 6 0 0 0-3 15Z" fill="url(#pat-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.6{% else %}2{% endif %}" />
+              <path d="M15 33h19a6.5 6.5 0 0 0 1-13 9 9 0 0 0-17-2 6 6 0 0 0-3 15Z" fill="url(#pat-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.4{% else %}2{% endif %}" />
             </svg>
             {% elsif wx.icon == "cloudy" %}
-            <svg width="44" height="44" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <path d="M11 31h23a7 7 0 0 0 1-14 10 10 0 0 0-19-2A6.5 6.5 0 0 0 11 31Z" fill="url(#pat-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.8{% else %}2{% endif %}" />
+            <svg width="36" height="36" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <path d="M11 31h23a7 7 0 0 0 1-14 10 10 0 0 0-19-2A6.5 6.5 0 0 0 11 31Z" fill="url(#pat-platinum)" stroke="{{ fg }}" stroke-width="{% if is_light %}2.6{% else %}2{% endif %}" />
             </svg>
             {% elsif wx.icon == "fog" %}
-            <svg width="44" height="44" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+            <svg width="36" height="36" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
               <line x1="6" y1="15" x2="34" y2="15" stroke="{{ fg }}" stroke-width="3.5" stroke-linecap="round" />
-              <line x1="10" y1="23" x2="38" y2="23" stroke="{% if is_light %}#000000{% else %}#FFFF00{% endif %}" stroke-width="3.5" stroke-linecap="round" />
+              <line x1="10" y1="23" x2="38" y2="23" stroke="{{ fg }}" stroke-width="3.5" stroke-linecap="round" />
               <line x1="6" y1="31" x2="28" y2="31" stroke="{{ fg }}" stroke-width="3.5" stroke-linecap="round" />
             </svg>
             {% elsif wx.icon == "moon" %}
-            <svg width="44" height="44" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+            <svg width="36" height="36" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
               <path d="M28 9a13 13 0 1 0 9 22 10 10 0 1 1-9-22Z" fill="{% if is_light %}url(#pat-champagne){% else %}#FFFF00{% endif %}" stroke="{{ fg }}" stroke-width="2.4" stroke-linejoin="round" />
             </svg>
             {% else %}
-            <svg width="44" height="44" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+            <svg width="36" height="36" viewBox="0 0 44 44" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
               <circle cx="22" cy="22" r="11" fill="#FFFF00"{% if is_light %} stroke="#000000" stroke-width="2"{% endif %} />
               <line x1="22" y1="3" x2="22" y2="8" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
               <line x1="22" y1="36" x2="22" y2="41" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
@@ -562,29 +660,112 @@
               <line x1="12.5" y1="31.5" x2="9" y2="35" stroke="{{ fg }}" stroke-width="3" stroke-linecap="round" />
             </svg>
             {% endif %}
-            <span class="mf-wx-temp">{{ wx.now | default: "--°" }}</span>
           </div>
-          <div class="mf-wx-cond">{{ wx.cond | default: "Sunnyvale" }}</div>
-          <div class="mf-wx-hilo">
-            <svg width="12" height="12" viewBox="0 0 12 12" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="6" cy="6" r="4.5" fill="#FF0000" stroke="{{ fg }}" stroke-width="1.6" />
-            </svg>
-            <span>H <span class="mf-yel">{{ wx.high | default: "--°" }}</span> · L {{ wx.low | default: "--°" }}</span>
+          <div class="mf-wx-hero-row">
+            <span class="mf-wx-big{% if wx.now_3digit %} mf-wx-big--3{% endif %}">{{ wx.now | default: "--°" }}</span>
+            <span class="mf-wx-hl-stack">
+              <span>H <span class="mf-yel">{{ wx.high | default: "--°" }}</span></span>
+              <span>L {{ wx.low | default: "--°" }}</span>
+            </span>
           </div>
+          <div class="mf-wx-sub">{{ wx.feels_line | default: wx.cond | default: "Weather Offline" }}</div>
         </div>
 
-        <div class="mf-wx-list">
+        <div class="mf-wx-mid-wrap">
+          {% if wx.spark %}
+          <div class="mf-wx-spark-inner">
+            <div class="mf-wx-smeta">
+              <span class="mf-wx-rain-lbl">
+                <svg width="8" height="8" viewBox="0 0 8 8" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="0" y="0" width="8" height="8" fill="url(#{{ olive_pat }})" />
+                  <rect x="0" y="0" width="8" height="1" fill="{{ fg }}" />
+                  <rect x="0" y="7" width="8" height="1" fill="{{ fg }}" />
+                  <rect x="0" y="0" width="1" height="8" fill="{{ fg }}" />
+                  <rect x="7" y="0" width="1" height="8" fill="{{ fg }}" />
+                </svg>
+                <span>Rain {{ wx.rain_peak_label | default: "0%" }}</span>
+              </span>
+              <span class="mf-wx-sun">
+                <svg width="12" height="10" viewBox="0 0 12 10" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+                  {% if wx.sun_is_rise %}
+                  <rect x="5" y="0" width="2" height="3" fill="{{ fg }}" />
+                  <rect x="4" y="1" width="4" height="1" fill="{{ fg }}" />
+                  {% else %}
+                  <rect x="5" y="0" width="2" height="3" fill="{{ fg }}" />
+                  <rect x="4" y="2" width="4" height="1" fill="{{ fg }}" />
+                  {% endif %}
+                  <rect x="4" y="5" width="4" height="3" fill="{{ sun_dome }}" />
+                  <rect x="3" y="6" width="6" height="2" fill="{{ sun_dome }}" />
+                  <rect x="0" y="8" width="12" height="2" fill="{{ fg }}" />
+                </svg>
+                <span>{{ wx.sun_short | default: "--:--" }}</span>
+              </span>
+            </div>
+            <div style="width:176px">
+              <svg width="176" height="56" viewBox="0 0 176 56" style="display:block" xmlns="http://www.w3.org/2000/svg">
+                {% for b in wx.spark.bars %}
+                <rect x="{{ b.x }}" y="{{ b.y }}" width="6" height="{{ b.h }}" fill="url(#{{ olive_pat }})" shape-rendering="crispEdges" />
+                <rect x="{{ b.x }}" y="{{ b.y }}" width="6" height="1" fill="{{ olive_cap }}" shape-rendering="crispEdges" />
+                {% endfor %}
+                <rect x="0" y="52" width="176" height="1" fill="{{ fg }}" shape-rendering="crispEdges" />
+                <path d="{{ wx.spark.path_d }}" fill="none" stroke="{{ bg }}" stroke-width="5.5" stroke-linecap="round" />
+                <path d="{{ wx.spark.path_d }}" fill="none" stroke="{{ fg }}" stroke-width="2.6" stroke-linecap="round" />
+                <circle cx="{{ wx.spark.now_x }}" cy="{{ wx.spark.now_y }}" r="4.5" fill="#FF0000" stroke="{{ fg }}" stroke-width="2" />
+                {% for tx in wx.spark.ticks %}
+                <rect x="{{ tx }}" y="53" width="1" height="3" fill="{{ fg }}" shape-rendering="crispEdges" />
+                {% endfor %}
+              </svg>
+              <div class="mf-wx-axis">
+                {% for lbl in wx.spark.labels %}<span>{{ lbl }}</span>{% endfor %}
+              </div>
+            </div>
+          </div>
+          {% else %}
+          <div class="mf-wx-offline-msg">Hourly forecast offline</div>
+          {% endif %}
+        </div>
+
+        <div class="mf-wx-3rows-bot">
           {% for p in wx.parts %}
-          <div class="mf-wx-item">
+          <div class="mf-wx-3r">
             <span>{{ p.lbl }}</span>
-            <span class="mf-wx-item-t">{% if p.peak %}<span class="mf-yel">{{ p.t }}</span>{% else %}{{ p.t }}{% endif %}</span>
+            {% if p.icon == "sun" %}
+            <svg width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              {% if is_light %}
+              <rect x="4" y="2" width="4" height="8" fill="#000000" />
+              <rect x="2" y="4" width="8" height="4" fill="#000000" />
+              <rect x="3" y="3" width="6" height="6" fill="#000000" />
+              <rect x="4" y="3" width="4" height="6" fill="#FFFF00" />
+              <rect x="3" y="4" width="6" height="4" fill="#FFFF00" />
+              <rect x="5" y="0" width="2" height="1" fill="#000000" />
+              <rect x="5" y="11" width="2" height="1" fill="#000000" />
+              <rect x="0" y="5" width="1" height="2" fill="#000000" />
+              <rect x="11" y="5" width="1" height="2" fill="#000000" />
+              {% else %}
+              <rect x="4" y="3" width="4" height="6" fill="#FFFF00" />
+              <rect x="3" y="4" width="6" height="4" fill="#FFFF00" />
+              <rect x="5" y="0" width="2" height="2" fill="#FFFFFF" />
+              <rect x="5" y="10" width="2" height="2" fill="#FFFFFF" />
+              <rect x="0" y="5" width="2" height="2" fill="#FFFFFF" />
+              <rect x="10" y="5" width="2" height="2" fill="#FFFFFF" />
+              {% endif %}
+            </svg>
+            {% elsif p.icon == "rain" %}
+            <svg width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <rect x="3" y="1" width="6" height="5" fill="{{ fg }}" />
+              <rect x="1" y="3" width="10" height="3" fill="{{ fg }}" />
+              <rect x="3" y="8" width="2" height="3" fill="{{ fg }}" />
+              <rect x="7" y="8" width="2" height="3" fill="{{ fg }}" />
+            </svg>
+            {% else %}
+            <svg width="12" height="12" viewBox="0 0 12 12" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <rect x="3" y="3" width="6" height="5" fill="{{ fg }}" />
+              <rect x="1" y="5" width="10" height="3" fill="{{ fg }}" />
+            </svg>
+            {% endif %}
+            <span class="mf-wx-3r-t">{% if p.peak %}<span class="mf-yel">{{ p.t }}</span>{% else %}{{ p.t }}{% endif %}</span>
           </div>
           {% endfor %}
-        </div>
-
-        <div class="mf-wx-foot">
-          <div{% if wx.rain_warn %} class="mf-yel"{% endif %}>Today · {{ wx.rain | default: "--% rain" }}</div>
-          <div>{{ wx.sun_line | default: "Sunnyvale, CA" }}</div>
         </div>
       </div>
 
@@ -630,27 +811,35 @@
             {% if nb0.canceled %}{% assign nb0_warn = true %}{% endif %}
             {% if nb0.delay and nb0.delay >= 3 %}{% assign nb0_warn = true %}{% assign nb0_delayed = true %}{% endif %}
           {% endif %}
-          {% if nb0_delayed and is_light %}
-            {% assign nb0_arr_col = "#000000" %}
-          {% elsif nb0_delayed %}
-            {% assign nb0_arr_col = "#FFFF00" %}
+          {% if nb0_delayed and is_light == false %}
+            {% assign nb0_rail_col = "#FFFF00" %}
           {% else %}
-            {% assign nb0_arr_col = fg %}
+            {% assign nb0_rail_col = fg %}
           {% endif %}
           <div class="mf-sub-block">
             <div class="mf-sub{% if nb0_warn %} mf-yel{% endif %}">{% if nb0 %}{{ nb0.hero_sub }}{% else %}{{ nb_empty_label | default: "No departures" }}{% endif %}</div>
-            {% if nb0 and nb0.arr_line != blank %}
-            <div class="mf-arr-line{% if nb0_delayed %} mf-yel{% endif %}">
-              <svg width="13" height="12" viewBox="0 0 13 12" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
-                <rect x="0" y="5" width="9" height="2" fill="{{ nb0_arr_col }}" />
-                <rect x="5" y="2" width="2" height="2" fill="{{ nb0_arr_col }}" />
-                <rect x="6" y="3" width="2" height="2" fill="{{ nb0_arr_col }}" />
-                <rect x="7" y="4" width="2" height="4" fill="{{ nb0_arr_col }}" />
-                <rect x="6" y="7" width="2" height="2" fill="{{ nb0_arr_col }}" />
-                <rect x="5" y="8" width="2" height="2" fill="{{ nb0_arr_col }}" />
-                <rect x="11" y="1" width="2" height="10" fill="{{ nb0_arr_col }}" />
-              </svg>
-              <span>{{ nb0.arr_line }}</span>
+            {% if nb0 and nb0.track_stops.size > 0 %}
+            <div class="mf-track">
+              {% for st in nb0.track_stops %}
+              <div class="mf-stop{% if nb0_delayed and is_light == false %} mf-yel{% endif %}">
+                <svg width="14" height="18" viewBox="0 0 14 18" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="6" y="0" width="2" height="9" fill="{{ nb0_rail_col }}" />
+                  {% unless forloop.last %}<rect x="6" y="9" width="2" height="9" fill="{{ nb0_rail_col }}" />{% endunless %}
+                  {% if st.kind == "stop" %}
+                  <rect x="4" y="5" width="6" height="8" fill="{{ nb0_rail_col }}" />
+                  <rect x="3" y="6" width="8" height="6" fill="{{ nb0_rail_col }}" />
+                  {% elsif st.kind == "skip" %}
+                  <rect x="4" y="5" width="6" height="8" fill="{{ nb0_rail_col }}" />
+                  <rect x="3" y="6" width="8" height="6" fill="{{ nb0_rail_col }}" />
+                  <rect x="5" y="7" width="4" height="4" fill="{{ bg }}" />
+                  {% else %}
+                  <rect x="2" y="5" width="10" height="8" fill="{{ nb0_rail_col }}" />
+                  {% endif %}
+                </svg>
+                <span class="mf-stop-name">{{ st.name }}</span>
+                <span class="mf-stop-t">{% if nb0_delayed and is_light and st.kind == "end" %}<span class="mf-yel">{{ st.time }}</span>{% else %}{{ st.time }}{% endif %}</span>
+              </div>
+              {% endfor %}
             </div>
             {% endif %}
             {% if nb0 and nb0.miss_line != blank %}
@@ -674,16 +863,26 @@
           <div class="mf-item">
             <span class="mf-item-t">{% if t_warn %}<span class="mf-yel">{{ t.dep_short }}</span>{% else %}{{ t.dep_short }}{% endif %}</span>
             {% if t.type == "express" %}
-            <svg width="18" height="18" viewBox="0 0 18 18" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <polygon points="9,1 17,9 9,17 1,9" fill="#FF0000" stroke="{{ fg }}" stroke-width="2" />
+            <svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="7,0 14,7 7,14 0,7" fill="{{ fg }}" />
+              <polygon points="7,2 12,7 7,12 2,7" fill="#FF0000" />
             </svg>
             {% elsif t.type == "limited" %}
-            <svg width="18" height="18" viewBox="0 0 18 18" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <rect x="2" y="2" width="14" height="14" rx="3" fill="url(#pat-orange)" stroke="{{ fg }}" stroke-width="2" />
+            <svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <rect x="2" y="0" width="10" height="14" fill="{{ fg }}" />
+              <rect x="0" y="2" width="14" height="10" fill="{{ fg }}" />
+              <rect x="1" y="1" width="12" height="12" fill="{{ fg }}" />
+              <rect x="2" y="2" width="10" height="10" fill="url(#pat-orange)" />
             </svg>
             {% else %}
-            <svg width="18" height="18" viewBox="0 0 18 18" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="9" cy="9" r="7" fill="url(#pat-champagne)" stroke="{{ fg }}" stroke-width="2" />
+            <svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <rect x="4" y="0" width="6" height="14" fill="{{ fg }}" />
+              <rect x="0" y="4" width="14" height="6" fill="{{ fg }}" />
+              <rect x="2" y="1" width="10" height="12" fill="{{ fg }}" />
+              <rect x="1" y="2" width="12" height="10" fill="{{ fg }}" />
+              <rect x="4" y="2" width="6" height="10" fill="url(#pat-champagne)" />
+              <rect x="2" y="4" width="10" height="6" fill="url(#pat-champagne)" />
+              <rect x="3" y="3" width="8" height="8" fill="url(#pat-champagne)" />
             </svg>
             {% endif %}
             <div class="mf-item-right{% if t_warn %} mf-yel{% endif %}">
@@ -692,14 +891,12 @@
               <span class="mf-item-arr--text">Canceled</span>
               {% elsif t.follow_arr != blank %}
               <span class="mf-item-arr">
-                <svg width="13" height="12" viewBox="0 0 13 12" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="0" y="5" width="9" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="5" y="2" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="6" y="3" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="7" y="4" width="2" height="4" fill="{{ t_ic_col }}" />
-                  <rect x="6" y="7" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="5" y="8" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="11" y="1" width="2" height="10" fill="{{ t_ic_col }}" />
+                <svg width="11" height="10" viewBox="0 0 11 10" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="0" y="4" width="7" height="2" fill="{{ t_ic_col }}" />
+                  <rect x="4" y="2" width="2" height="2" fill="{{ t_ic_col }}" />
+                  <rect x="5" y="3" width="2" height="4" fill="{{ t_ic_col }}" />
+                  <rect x="4" y="6" width="2" height="2" fill="{{ t_ic_col }}" />
+                  <rect x="9" y="1" width="2" height="8" fill="{{ t_ic_col }}" />
                 </svg>
                 <span>{{ t.follow_arr }}</span>
               </span>
@@ -755,27 +952,35 @@
             {% if sb0.canceled %}{% assign sb0_warn = true %}{% endif %}
             {% if sb0.delay and sb0.delay >= 3 %}{% assign sb0_warn = true %}{% assign sb0_delayed = true %}{% endif %}
           {% endif %}
-          {% if sb0_delayed and is_light %}
-            {% assign sb0_arr_col = "#000000" %}
-          {% elsif sb0_delayed %}
-            {% assign sb0_arr_col = "#FFFF00" %}
+          {% if sb0_delayed and is_light == false %}
+            {% assign sb0_rail_col = "#FFFF00" %}
           {% else %}
-            {% assign sb0_arr_col = fg %}
+            {% assign sb0_rail_col = fg %}
           {% endif %}
           <div class="mf-sub-block">
             <div class="mf-sub{% if sb0_warn %} mf-yel{% endif %}">{% if sb0 %}{{ sb0.hero_sub }}{% else %}{{ sb_empty_label | default: "No departures" }}{% endif %}</div>
-            {% if sb0 and sb0.arr_line != blank %}
-            <div class="mf-arr-line{% if sb0_delayed %} mf-yel{% endif %}">
-              <svg width="13" height="12" viewBox="0 0 13 12" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
-                <rect x="0" y="5" width="9" height="2" fill="{{ sb0_arr_col }}" />
-                <rect x="5" y="2" width="2" height="2" fill="{{ sb0_arr_col }}" />
-                <rect x="6" y="3" width="2" height="2" fill="{{ sb0_arr_col }}" />
-                <rect x="7" y="4" width="2" height="4" fill="{{ sb0_arr_col }}" />
-                <rect x="6" y="7" width="2" height="2" fill="{{ sb0_arr_col }}" />
-                <rect x="5" y="8" width="2" height="2" fill="{{ sb0_arr_col }}" />
-                <rect x="11" y="1" width="2" height="10" fill="{{ sb0_arr_col }}" />
-              </svg>
-              <span>{{ sb0.arr_line }}</span>
+            {% if sb0 and sb0.track_stops.size > 0 %}
+            <div class="mf-track">
+              {% for st in sb0.track_stops %}
+              <div class="mf-stop{% if sb0_delayed and is_light == false %} mf-yel{% endif %}">
+                <svg width="14" height="18" viewBox="0 0 14 18" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="6" y="0" width="2" height="9" fill="{{ sb0_rail_col }}" />
+                  {% unless forloop.last %}<rect x="6" y="9" width="2" height="9" fill="{{ sb0_rail_col }}" />{% endunless %}
+                  {% if st.kind == "stop" %}
+                  <rect x="4" y="5" width="6" height="8" fill="{{ sb0_rail_col }}" />
+                  <rect x="3" y="6" width="8" height="6" fill="{{ sb0_rail_col }}" />
+                  {% elsif st.kind == "skip" %}
+                  <rect x="4" y="5" width="6" height="8" fill="{{ sb0_rail_col }}" />
+                  <rect x="3" y="6" width="8" height="6" fill="{{ sb0_rail_col }}" />
+                  <rect x="5" y="7" width="4" height="4" fill="{{ bg }}" />
+                  {% else %}
+                  <rect x="2" y="5" width="10" height="8" fill="{{ sb0_rail_col }}" />
+                  {% endif %}
+                </svg>
+                <span class="mf-stop-name">{{ st.name }}</span>
+                <span class="mf-stop-t">{% if sb0_delayed and is_light and st.kind == "end" %}<span class="mf-yel">{{ st.time }}</span>{% else %}{{ st.time }}{% endif %}</span>
+              </div>
+              {% endfor %}
             </div>
             {% endif %}
             {% if sb0 and sb0.miss_line != blank %}
@@ -799,16 +1004,26 @@
           <div class="mf-item">
             <span class="mf-item-t">{% if t_warn %}<span class="mf-yel">{{ t.dep_short }}</span>{% else %}{{ t.dep_short }}{% endif %}</span>
             {% if t.type == "express" %}
-            <svg width="18" height="18" viewBox="0 0 18 18" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <polygon points="9,1 17,9 9,17 1,9" fill="#FF0000" stroke="{{ fg }}" stroke-width="2" />
+            <svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="7,0 14,7 7,14 0,7" fill="{{ fg }}" />
+              <polygon points="7,2 12,7 7,12 2,7" fill="#FF0000" />
             </svg>
             {% elsif t.type == "limited" %}
-            <svg width="18" height="18" viewBox="0 0 18 18" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <rect x="2" y="2" width="14" height="14" rx="3" fill="url(#pat-orange)" stroke="{{ fg }}" stroke-width="2" />
+            <svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <rect x="2" y="0" width="10" height="14" fill="{{ fg }}" />
+              <rect x="0" y="2" width="14" height="10" fill="{{ fg }}" />
+              <rect x="1" y="1" width="12" height="12" fill="{{ fg }}" />
+              <rect x="2" y="2" width="10" height="10" fill="url(#pat-orange)" />
             </svg>
             {% else %}
-            <svg width="18" height="18" viewBox="0 0 18 18" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="9" cy="9" r="7" fill="url(#pat-champagne)" stroke="{{ fg }}" stroke-width="2" />
+            <svg width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges" style="display:block;flex-shrink:0" xmlns="http://www.w3.org/2000/svg">
+              <rect x="4" y="0" width="6" height="14" fill="{{ fg }}" />
+              <rect x="0" y="4" width="14" height="6" fill="{{ fg }}" />
+              <rect x="2" y="1" width="10" height="12" fill="{{ fg }}" />
+              <rect x="1" y="2" width="12" height="10" fill="{{ fg }}" />
+              <rect x="4" y="2" width="6" height="10" fill="url(#pat-champagne)" />
+              <rect x="2" y="4" width="10" height="6" fill="url(#pat-champagne)" />
+              <rect x="3" y="3" width="8" height="8" fill="url(#pat-champagne)" />
             </svg>
             {% endif %}
             <div class="mf-item-right{% if t_warn %} mf-yel{% endif %}">
@@ -817,14 +1032,12 @@
               <span class="mf-item-arr--text">Canceled</span>
               {% elsif t.follow_arr != blank %}
               <span class="mf-item-arr">
-                <svg width="13" height="12" viewBox="0 0 13 12" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="0" y="5" width="9" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="5" y="2" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="6" y="3" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="7" y="4" width="2" height="4" fill="{{ t_ic_col }}" />
-                  <rect x="6" y="7" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="5" y="8" width="2" height="2" fill="{{ t_ic_col }}" />
-                  <rect x="11" y="1" width="2" height="10" fill="{{ t_ic_col }}" />
+                <svg width="11" height="10" viewBox="0 0 11 10" shape-rendering="crispEdges" style="flex-shrink:0;display:block" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="0" y="4" width="7" height="2" fill="{{ t_ic_col }}" />
+                  <rect x="4" y="2" width="2" height="2" fill="{{ t_ic_col }}" />
+                  <rect x="5" y="3" width="2" height="4" fill="{{ t_ic_col }}" />
+                  <rect x="4" y="6" width="2" height="2" fill="{{ t_ic_col }}" />
+                  <rect x="9" y="1" width="2" height="8" fill="{{ t_ic_col }}" />
                 </svg>
                 <span>{{ t.follow_arr }}</span>
               </span>

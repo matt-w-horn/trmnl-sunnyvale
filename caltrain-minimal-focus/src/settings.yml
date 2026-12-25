@@ -9,7 +9,7 @@ polling_url: ''
 polling_headers: ''
 serverless_language: node
 name: Caltrain
-description: Live Caltrain departures, service alerts, and local weather for TRMNL OG (BWRY)
+description: Live Caltrain departures, route track, service alerts, and hourly weather sparkline for TRMNL OG (BWRY)
 refresh_interval: 10
 custom_fields:
   - keyname: station
@@ -59,11 +59,239 @@ custom_fields:
   - keyname: time_format
     field_type: select
     name: Clock Format
-    description: Departure and status bar time format.
+    description: Departure, route track, and status bar time format.
     default: 12h
     options:
       - 12-hour (7:32 AM): 12h
       - 24-hour (19:32): 24h
+  - keyname: nb_stop_1
+    field_type: select
+    name: Northbound Stop 1
+    description: Optional intermediate stop on the Northbound route track (Auto defaults to Mountain View, Palo Alto, San Mateo from Sunnyvale).
+    default: auto
+    optional: true
+    group: Route Stops
+    options:
+      - Auto (Default): auto
+      - None (Hide Stop): none
+      - 22nd Street: 22nd_street
+      - Bayshore: bayshore
+      - South San Francisco: south_sf
+      - San Bruno: san_bruno
+      - Millbrae: millbrae
+      - Broadway: broadway
+      - Burlingame: burlingame
+      - San Mateo: san_mateo
+      - Hayward Park: hayward_park
+      - Hillsdale: hillsdale
+      - Belmont: belmont
+      - San Carlos: san_carlos
+      - Redwood City: redwood_city
+      - Menlo Park: menlo_park
+      - Palo Alto: palo_alto
+      - California Avenue: california_ave
+      - San Antonio: san_antonio
+      - Mountain View: mountain_view
+      - Sunnyvale: sunnyvale
+      - Lawrence: lawrence
+      - Santa Clara: santa_clara
+      - College Park: college_park
+      - San Jose Diridon: sj_diridon
+      - Tamien: tamien
+      - Capitol: capitol
+      - Blossom Hill: blossom_hill
+      - Morgan Hill: morgan_hill
+      - San Martin: san_martin
+  - keyname: nb_stop_2
+    field_type: select
+    name: Northbound Stop 2
+    description: Optional second intermediate stop on the Northbound route track.
+    default: auto
+    optional: true
+    group: Route Stops
+    options:
+      - Auto (Default): auto
+      - None (Hide Stop): none
+      - 22nd Street: 22nd_street
+      - Bayshore: bayshore
+      - South San Francisco: south_sf
+      - San Bruno: san_bruno
+      - Millbrae: millbrae
+      - Broadway: broadway
+      - Burlingame: burlingame
+      - San Mateo: san_mateo
+      - Hayward Park: hayward_park
+      - Hillsdale: hillsdale
+      - Belmont: belmont
+      - San Carlos: san_carlos
+      - Redwood City: redwood_city
+      - Menlo Park: menlo_park
+      - Palo Alto: palo_alto
+      - California Avenue: california_ave
+      - San Antonio: san_antonio
+      - Mountain View: mountain_view
+      - Sunnyvale: sunnyvale
+      - Lawrence: lawrence
+      - Santa Clara: santa_clara
+      - College Park: college_park
+      - San Jose Diridon: sj_diridon
+      - Tamien: tamien
+      - Capitol: capitol
+      - Blossom Hill: blossom_hill
+      - Morgan Hill: morgan_hill
+      - San Martin: san_martin
+  - keyname: nb_stop_3
+    field_type: select
+    name: Northbound Stop 3
+    description: Optional third intermediate stop on the Northbound route track.
+    default: auto
+    optional: true
+    group: Route Stops
+    options:
+      - Auto (Default): auto
+      - None (Hide Stop): none
+      - 22nd Street: 22nd_street
+      - Bayshore: bayshore
+      - South San Francisco: south_sf
+      - San Bruno: san_bruno
+      - Millbrae: millbrae
+      - Broadway: broadway
+      - Burlingame: burlingame
+      - San Mateo: san_mateo
+      - Hayward Park: hayward_park
+      - Hillsdale: hillsdale
+      - Belmont: belmont
+      - San Carlos: san_carlos
+      - Redwood City: redwood_city
+      - Menlo Park: menlo_park
+      - Palo Alto: palo_alto
+      - California Avenue: california_ave
+      - San Antonio: san_antonio
+      - Mountain View: mountain_view
+      - Sunnyvale: sunnyvale
+      - Lawrence: lawrence
+      - Santa Clara: santa_clara
+      - College Park: college_park
+      - San Jose Diridon: sj_diridon
+      - Tamien: tamien
+      - Capitol: capitol
+      - Blossom Hill: blossom_hill
+      - Morgan Hill: morgan_hill
+      - San Martin: san_martin
+  - keyname: sb_stop_1
+    field_type: select
+    name: Southbound Stop 1
+    description: Optional intermediate stop on the Southbound route track (Auto defaults to Lawrence, Santa Clara, plus San Jose on Tamien/Gilroy trains).
+    default: auto
+    optional: true
+    group: Route Stops
+    options:
+      - Auto (Default): auto
+      - None (Hide Stop): none
+      - 22nd Street: 22nd_street
+      - Bayshore: bayshore
+      - South San Francisco: south_sf
+      - San Bruno: san_bruno
+      - Millbrae: millbrae
+      - Broadway: broadway
+      - Burlingame: burlingame
+      - San Mateo: san_mateo
+      - Hayward Park: hayward_park
+      - Hillsdale: hillsdale
+      - Belmont: belmont
+      - San Carlos: san_carlos
+      - Redwood City: redwood_city
+      - Menlo Park: menlo_park
+      - Palo Alto: palo_alto
+      - California Avenue: california_ave
+      - San Antonio: san_antonio
+      - Mountain View: mountain_view
+      - Sunnyvale: sunnyvale
+      - Lawrence: lawrence
+      - Santa Clara: santa_clara
+      - College Park: college_park
+      - San Jose Diridon: sj_diridon
+      - Tamien: tamien
+      - Capitol: capitol
+      - Blossom Hill: blossom_hill
+      - Morgan Hill: morgan_hill
+      - San Martin: san_martin
+  - keyname: sb_stop_2
+    field_type: select
+    name: Southbound Stop 2
+    description: Optional second intermediate stop on the Southbound route track.
+    default: auto
+    optional: true
+    group: Route Stops
+    options:
+      - Auto (Default): auto
+      - None (Hide Stop): none
+      - 22nd Street: 22nd_street
+      - Bayshore: bayshore
+      - South San Francisco: south_sf
+      - San Bruno: san_bruno
+      - Millbrae: millbrae
+      - Broadway: broadway
+      - Burlingame: burlingame
+      - San Mateo: san_mateo
+      - Hayward Park: hayward_park
+      - Hillsdale: hillsdale
+      - Belmont: belmont
+      - San Carlos: san_carlos
+      - Redwood City: redwood_city
+      - Menlo Park: menlo_park
+      - Palo Alto: palo_alto
+      - California Avenue: california_ave
+      - San Antonio: san_antonio
+      - Mountain View: mountain_view
+      - Sunnyvale: sunnyvale
+      - Lawrence: lawrence
+      - Santa Clara: santa_clara
+      - College Park: college_park
+      - San Jose Diridon: sj_diridon
+      - Tamien: tamien
+      - Capitol: capitol
+      - Blossom Hill: blossom_hill
+      - Morgan Hill: morgan_hill
+      - San Martin: san_martin
+  - keyname: sb_stop_3
+    field_type: select
+    name: Southbound Stop 3
+    description: Optional third intermediate stop on the Southbound route track.
+    default: auto
+    optional: true
+    group: Route Stops
+    options:
+      - Auto (Default): auto
+      - None (Hide Stop): none
+      - 22nd Street: 22nd_street
+      - Bayshore: bayshore
+      - South San Francisco: south_sf
+      - San Bruno: san_bruno
+      - Millbrae: millbrae
+      - Broadway: broadway
+      - Burlingame: burlingame
+      - San Mateo: san_mateo
+      - Hayward Park: hayward_park
+      - Hillsdale: hillsdale
+      - Belmont: belmont
+      - San Carlos: san_carlos
+      - Redwood City: redwood_city
+      - Menlo Park: menlo_park
+      - Palo Alto: palo_alto
+      - California Avenue: california_ave
+      - San Antonio: san_antonio
+      - Mountain View: mountain_view
+      - Sunnyvale: sunnyvale
+      - Lawrence: lawrence
+      - Santa Clara: santa_clara
+      - College Park: college_park
+      - San Jose Diridon: sj_diridon
+      - Tamien: tamien
+      - Capitol: capitol
+      - Blossom Hill: blossom_hill
+      - Morgan Hill: morgan_hill
+      - San Martin: san_martin
   - keyname: weather_location
     field_type: lat_lon
     name: Weather Location

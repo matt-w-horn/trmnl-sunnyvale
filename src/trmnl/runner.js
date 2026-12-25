@@ -23,6 +23,7 @@ import {
   directionLabelsForStation,
   parseWeatherLocation,
   resolveStation,
+  resolveWaypoints,
 } from "../config/stations.js";
 import { ScheduleCache } from "../gtfs/cache.js";
 import { GtfsSyncClient } from "../gtfs/sync.js";
@@ -31,6 +32,7 @@ import { GtfsSyncClient } from "../gtfs/sync.js";
  * @typedef {import("../config/constants.js").FetchJobKindValue} FetchJobKindValue
  * @typedef {import("../config/constants.js").GtfsCacheStateValue} GtfsCacheStateValue
  * @typedef {import("../config/stations.js").ResolvedStation} ResolvedStation
+ * @typedef {import("../config/stations.js").ResolvedWaypoints} ResolvedWaypoints
  * @typedef {import("../gtfs/parser.js").ScheduleData} ScheduleData
  * @typedef {import("../gtfs/cache.js").AnyTrmnlState} AnyTrmnlState
  * @typedef {import("../board/clock.js").PacificParts} PacificParts
@@ -73,6 +75,10 @@ export class PluginRunner {
   #parseSettings() {
     const fields = this.#input?.trmnl?.plugin_settings?.custom_fields_values || {};
     const station = resolveStation(fields.station);
+    const waypoints = resolveWaypoints(station.id, {
+      nbStops: [fields.nb_stop_1, fields.nb_stop_2, fields.nb_stop_3],
+      sbStops: [fields.sb_stop_1, fields.sb_stop_2, fields.sb_stop_3],
+    });
     const theme =
       String(fields.theme || "")
         .trim()
@@ -95,7 +101,7 @@ export class PluginRunner {
       this.#input?.trmnl?.state && typeof this.#input.trmnl.state === "object"
         ? /** @type {AnyTrmnlState} */ (this.#input.trmnl.state)
         : null;
-    return { station, theme, use24h, tempUnit, wxLoc, apiKey, prevState };
+    return { station, waypoints, theme, use24h, tempUnit, wxLoc, apiKey, prevState };
   }
 
   /**
@@ -169,11 +175,11 @@ export class PluginRunner {
       : results.get(FetchJobKind.WX)?.status === "fulfilled"
         ? /** @type {PromiseFulfilledResult<string>} */ (results.get(FetchJobKind.WX)).value
         : null;
-    if (!raw) return wxFmt.fallback();
+    if (!raw) return wxFmt.fallback(nowParts);
     try {
       return wxFmt.parse(raw, nowParts);
     } catch {
-      return wxFmt.fallback();
+      return wxFmt.fallback(nowParts);
     }
   }
 
@@ -242,7 +248,8 @@ export class PluginRunner {
     const nowMs = nowDate.getTime();
     const nowSec = Math.floor(nowMs / 1000);
     const nowParts = this.#clock.getParts(nowDate);
-    const { station, theme, use24h, tempUnit, wxLoc, apiKey, prevState } = this.#parseSettings();
+    const { station, waypoints, theme, use24h, tempUnit, wxLoc, apiKey, prevState } =
+      this.#parseSettings();
 
     /** @type {ScheduleData} */
     const emptySchedule = {
@@ -252,7 +259,7 @@ export class PluginRunner {
       weekday: { nb: [], sb: [] },
       weekend: { nb: [], sb: [] },
     };
-    const cache = new ScheduleCache(station.id);
+    const cache = new ScheduleCache(station.id, waypoints);
     const cachedSchedule = await cache.unpack(prevState);
     const hasCached = Boolean(cachedSchedule);
     let activeSchedule =
@@ -265,6 +272,7 @@ export class PluginRunner {
     const needGtfsSync = cache.shouldSync(prevState, nowSec, nowParts.yyyymmdd, hasCached);
     const syncClient = new GtfsSyncClient({
       stationId: station.id,
+      waypoints,
       apiKey,
       prevState,
       hasCached,
@@ -306,6 +314,7 @@ export class PluginRunner {
     const board = new BoardBuilder({
       schedule: activeSchedule,
       stationId: station.id,
+      waypoints,
       use24h,
       clock: this.#clock,
     });

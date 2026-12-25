@@ -1,6 +1,13 @@
 // @ts-check
 
-import { DirectionLabel, EmptyLabel, SOUTH_OF_SJ_STATIONS, StationKey } from "./constants.js";
+import {
+  DirectionLabel,
+  EmptyLabel,
+  SOUTH_OF_SJ_STATIONS,
+  SparklineSpec,
+  StationKey,
+  WaypointOption,
+} from "./constants.js";
 
 export const DEFAULT_STATION_ID = StationKey.SUNNYVALE;
 
@@ -8,6 +15,7 @@ export const DEFAULT_STATION_ID = StationKey.SUNNYVALE;
  * @typedef {{ name: string, zone: string, nb: string, sb: string, lat: number, lon: number }} StationInfo
  * @typedef {StationInfo & { id: string }} ResolvedStation
  * @typedef {{ lat: number, lon: number, custom: boolean, fallbackLabel: string }} WeatherLocation
+ * @typedef {{ nb: ResolvedStation[], sb: ResolvedStation[], sbTracked: ResolvedStation[], signature: string }} ResolvedWaypoints
  */
 
 // biome-ignore format: compact station catalog
@@ -45,6 +53,51 @@ export const CALTRAIN_STATIONS = Object.freeze({
   gilroy: Object.freeze({ name: "Gilroy", zone: "Zone 6", nb: "70321", sb: "70322", lat: 37.0035, lon: -121.5661 }),
 });
 
+/** Ordered North -> South station keys along the Caltrain corridor. */
+export const STATION_ORDER = Object.freeze(Object.keys(CALTRAIN_STATIONS));
+
+/** @type {Readonly<Record<string, number>>} */
+export const STATION_INDEX = Object.freeze(
+  Object.fromEntries(STATION_ORDER.map((id, idx) => [id, idx]))
+);
+
+/** Compact display names for the 12px route track where full names are verbose. */
+/** @type {Readonly<Record<string, string>>} */
+const TRACK_DISPLAY_NAMES = Object.freeze({
+  sj_diridon: "San Jose",
+  south_sf: "South SF",
+  california_ave: "California Ave",
+});
+
+/** Default corridor hubs used when a station's waypoint fields are left on Auto. */
+const DEFAULT_NB_HUBS = Object.freeze([
+  "mountain_view",
+  "palo_alto",
+  "san_mateo",
+  "redwood_city",
+  "hillsdale",
+  "millbrae",
+]);
+const DEFAULT_SB_HUBS = Object.freeze([
+  "lawrence",
+  "santa_clara",
+  "mountain_view",
+  "palo_alto",
+  "redwood_city",
+  "san_mateo",
+  "tamien",
+  "morgan_hill",
+]);
+
+/**
+ * @param {string} stationId
+ * @returns {string}
+ */
+export function stationTrackName(stationId) {
+  if (Object.hasOwn(TRACK_DISPLAY_NAMES, stationId)) return TRACK_DISPLAY_NAMES[stationId];
+  return resolveStation(stationId).name;
+}
+
 /**
  * @param {string | undefined | null} stationId
  * @returns {ResolvedStation}
@@ -57,6 +110,83 @@ export function resolveStation(stationId) {
     return { id: key, ...CALTRAIN_STATIONS[key] };
   }
   return { id: DEFAULT_STATION_ID, ...CALTRAIN_STATIONS[DEFAULT_STATION_ID] };
+}
+
+/**
+ * Resolves up to 3 user-configured (or auto-default) intermediate waypoints per direction,
+ * sorted strictly in train travel order and validated against corridor geography.
+ * Also includes `sj_diridon` in `sbTracked` whenever the origin station is north of San Jose
+ * so Tamien/Gilroy trains can automatically show San Jose before their terminus.
+ *
+ * @param {string} stationId
+ * @param {{ nbStops?: Array<string | undefined | null>, sbStops?: Array<string | undefined | null> }} [config]
+ * @returns {ResolvedWaypoints}
+ */
+export function resolveWaypoints(stationId, config = {}) {
+  const origin = resolveStation(stationId);
+  const originIdx = STATION_INDEX[origin.id];
+  const sfIdx = STATION_INDEX[StationKey.SAN_FRANCISCO];
+  const sjIdx = STATION_INDEX[StationKey.SJ_DIRIDON];
+  const gilroyIdx = STATION_INDEX[StationKey.GILROY];
+
+  /**
+   * @param {Array<string | undefined | null> | undefined} rawSlots
+   * @param {"nb" | "sb"} dir
+   */
+  const pickDir = (rawSlots, dir) => {
+    const isValid = (/** @type {string} */ id) => {
+      if (!Object.hasOwn(CALTRAIN_STATIONS, id)) return false;
+      const idx = STATION_INDEX[id];
+      return dir === "nb" ? idx < originIdx && idx > sfIdx : idx > originIdx && idx < gilroyIdx;
+    };
+
+    const norm = Array.isArray(rawSlots)
+      ? rawSlots.map((v) =>
+          String(v || "")
+            .trim()
+            .toLowerCase()
+        )
+      : [];
+    const hasExplicit = norm.some((v) => v !== "" && v !== WaypointOption.AUTO);
+
+    /** @type {string[]} */
+    let ids = [];
+    if (hasExplicit) {
+      for (const v of norm) {
+        if (!v || v === WaypointOption.NONE || v === WaypointOption.AUTO) continue;
+        if (isValid(v) && !ids.includes(v)) ids.push(v);
+      }
+    } else if (origin.id === StationKey.SUNNYVALE) {
+      ids =
+        dir === "nb" ? ["mountain_view", "palo_alto", "san_mateo"] : ["lawrence", "santa_clara"];
+    } else {
+      const hubs = dir === "nb" ? DEFAULT_NB_HUBS : DEFAULT_SB_HUBS;
+      const limit = dir === "nb" ? SparklineSpec.MAX_WAYPOINTS : 2;
+      ids = hubs
+        .filter(
+          (id) => isValid(id) && (dir === "nb" || STATION_INDEX[id] < sjIdx || originIdx >= sjIdx)
+        )
+        .slice(0, limit);
+    }
+
+    ids.sort((a, b) =>
+      dir === "nb" ? STATION_INDEX[b] - STATION_INDEX[a] : STATION_INDEX[a] - STATION_INDEX[b]
+    );
+    return ids.slice(0, SparklineSpec.MAX_WAYPOINTS).map((id) => resolveStation(id));
+  };
+
+  const nb = pickDir(config.nbStops, "nb");
+  const sb = pickDir(config.sbStops, "sb");
+
+  // Always track San Jose Diridon southbound for stations north of SJ so Tamien/Gilroy trains show SJ!
+  const sbTrackedIds = sb.map((s) => s.id);
+  if (originIdx < sjIdx && !sbTrackedIds.includes(StationKey.SJ_DIRIDON)) {
+    sbTrackedIds.push(StationKey.SJ_DIRIDON);
+    sbTrackedIds.sort((a, b) => STATION_INDEX[a] - STATION_INDEX[b]);
+  }
+  const sbTracked = sbTrackedIds.map((id) => resolveStation(id));
+  const signature = `${nb.map((s) => s.id).join(",")}|${sbTracked.map((s) => s.id).join(",")}`;
+  return { nb, sb, sbTracked, signature };
 }
 
 /**

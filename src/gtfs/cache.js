@@ -9,7 +9,7 @@ import {
   ServiceCode,
   StateVersion,
 } from "../config/constants.js";
-import { DEFAULT_STATION_ID, resolveStation } from "../config/stations.js";
+import { DEFAULT_STATION_ID, resolveStation, resolveWaypoints } from "../config/stations.js";
 import { GtfsScheduleParser } from "./parser.js";
 
 /**
@@ -17,26 +17,62 @@ import { GtfsScheduleParser } from "./parser.js";
  * @typedef {import("../config/constants.js").ServiceCodeValue} ServiceCodeValue
  * @typedef {import("../config/constants.js").DestinationValue} DestinationValue
  * @typedef {import("../config/constants.js").GtfsSourceValue} GtfsSourceValue
+ * @typedef {import("../config/stations.js").ResolvedWaypoints} ResolvedWaypoints
  * @typedef {import("./parser.js").ScheduleTuple} ScheduleTuple
  * @typedef {import("./parser.js").ScheduleData} ScheduleData
- * @typedef {{ v: 2, st: string, ok_at: number, try_at: number, etag: string, lm: string, src?: GtfsSourceValue, fe: string, z: string }} PackedScheduleStateV2
+ * @typedef {import("./parser.js").WaypointOffsets} WaypointOffsets
+ * @typedef {{ v: 2, st: string, wp?: string, ok_at: number, try_at: number, etag: string, lm: string, src?: GtfsSourceValue, fe: string, z: string }} PackedScheduleStateV2
  * @typedef {{ v: 1, st?: string, ok_at?: number, try_at?: number, etag?: string, lm?: string, fs?: string, fe?: string, h?: string[], wn?: string, ws?: string, en?: string, es?: string }} PackedScheduleStateV1
- * @typedef {PackedScheduleStateV2 | PackedScheduleStateV1 | { v: number, st?: string, try_at?: number, ok_at?: number, etag?: string, lm?: string, src?: GtfsSourceValue, fe?: string, z?: string }} AnyTrmnlState
+ * @typedef {PackedScheduleStateV2 | PackedScheduleStateV1 | { v: number, st?: string, wp?: string, try_at?: number, ok_at?: number, etag?: string, lm?: string, src?: GtfsSourceValue, fe?: string, z?: string }} AnyTrmnlState
  */
 
 /**
- * Compact v2 (delta + modal-default + deflate-raw + base64) state codec with v1 read compatibility.
+ * Compact v2 (delta + modal-default + offset-palette + deflate-raw + base64) state codec
+ * with v1 and legacy pre-waypoint v2 read compatibility.
  */
 export class ScheduleCache {
   /** @type {string} */
   #stationId;
+  /** @type {ResolvedWaypoints} */
+  #waypoints;
   /** @type {GtfsScheduleParser} */
   #validator;
 
-  /** @param {string} [stationId] */
-  constructor(stationId = DEFAULT_STATION_ID) {
+  /**
+   * @param {string} [stationId]
+   * @param {ResolvedWaypoints | null} [waypoints]
+   */
+  constructor(stationId = DEFAULT_STATION_ID, waypoints = null) {
     this.#stationId = resolveStation(stationId).id;
-    this.#validator = new GtfsScheduleParser(this.#stationId);
+    this.#waypoints = waypoints || resolveWaypoints(this.#stationId);
+    this.#validator = new GtfsScheduleParser(this.#stationId, this.#waypoints);
+  }
+
+  /**
+   * @param {WaypointOffsets} offsets
+   */
+  static #encodeOffsetVec(offsets) {
+    return offsets.map((v) => (v == null ? "-" : v.toString(36))).join(".");
+  }
+
+  /**
+   * @param {string} str
+   * @returns {WaypointOffsets | null}
+   */
+  static #decodeOffsetVec(str) {
+    if (!str) return null;
+    /** @type {WaypointOffsets} */
+    const out = [];
+    for (const part of str.split(".")) {
+      if (part === "-") {
+        out.push(null);
+      } else {
+        const val = Number.parseInt(part, 36);
+        if (!Number.isInteger(val) || val <= 0) return null;
+        out.push(val);
+      }
+    }
+    return out;
   }
 
   /**
@@ -50,16 +86,40 @@ export class ScheduleCache {
     for (const r of rows) freq.set(r[3], (freq.get(r[3]) || 0) + 1);
     const modeDur = [...freq.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
     const defDest = dir === Direction.NB ? Destination.SF : Destination.SJ;
+
+    const hasOffsets = rows.every((r) => Array.isArray(r[5]) && r[5].length > 0);
+    /** @type {string[]} */
+    let palette = [];
+    /** @type {Map<string, number>} */
+    const palIndex = new Map();
+    if (hasOffsets) {
+      /** @type {Map<string, number>} */
+      const vecFreq = new Map();
+      for (const r of rows) {
+        const key = ScheduleCache.#encodeOffsetVec(/** @type {WaypointOffsets} */ (r[5]));
+        vecFreq.set(key, (vecFreq.get(key) || 0) + 1);
+      }
+      palette = [...vecFreq.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+      palette.forEach((k, i) => palIndex.set(k, i));
+    }
+
     let prevM = 0;
-    const parts = rows.map(([m, t, c, d, dst]) => {
+    const parts = rows.map((row) => {
+      const [m, t, c, d, dst, offsets] = row;
       const dm = (m - prevM).toString(36);
       prevM = m;
       const flags = `${c === ServiceCode.LOCAL ? "" : c}${dst === defDest ? "" : DestCode[dst] || ""}`;
-      const durPart = d === modeDur ? "" : `:${d.toString(36)}`;
-      const tail = flags || durPart ? `:${flags}${durPart}` : "";
-      return `${dm}.${t}${tail}`;
+      const durStr = d === modeDur ? "" : d.toString(36);
+      const pIdx =
+        hasOffsets && offsets ? (palIndex.get(ScheduleCache.#encodeOffsetVec(offsets)) ?? 0) : 0;
+      if (pIdx > 0) return `${dm}.${t}:${flags}:${durStr}:${pIdx.toString(36)}`;
+      if (durStr) return `${dm}.${t}:${flags}:${durStr}`;
+      if (flags) return `${dm}.${t}:${flags}`;
+      return `${dm}.${t}`;
     });
-    return `${modeDur.toString(36)};${parts.join(",")}`;
+    const header =
+      palette.length > 0 ? `${modeDur.toString(36)}|${palette.join("/")}` : modeDur.toString(36);
+    return `${header};${parts.join(",")}`;
   }
 
   /**
@@ -72,8 +132,25 @@ export class ScheduleCache {
     if (str === "") return [];
     const semi = str.indexOf(";");
     if (semi < 1) return null;
-    const modeDur = Number.parseInt(str.slice(0, semi), 36);
+    const header = str.slice(0, semi);
+    const pipe = header.indexOf("|");
+    const modeDurStr = pipe >= 0 ? header.slice(0, pipe) : header;
+    const palStr = pipe >= 0 ? header.slice(pipe + 1) : "";
+    const modeDur = Number.parseInt(modeDurStr, 36);
     if (!Number.isInteger(modeDur)) return null;
+
+    /** @type {WaypointOffsets[] | null} */
+    let palette = null;
+    if (pipe >= 0) {
+      palette = [];
+      for (const vecStr of palStr.split("/")) {
+        const decoded = ScheduleCache.#decodeOffsetVec(vecStr);
+        if (!decoded) return null;
+        palette.push(decoded);
+      }
+      if (palette.length === 0) return null;
+    }
+
     const defDest = dir === Direction.NB ? Destination.SF : Destination.SJ;
     const body = str.slice(semi + 1);
     if (!body) return [];
@@ -98,7 +175,13 @@ export class ScheduleCache {
         else if (Object.hasOwn(CodeToDest, ch)) dest = CodeToDest[ch];
         else return null;
       }
-      rows.push([prevM, segs[0], code, dur, dest]);
+      if (palette) {
+        const pIdx = segs[3] ? Number.parseInt(segs[3], 36) : 0;
+        if (!Number.isInteger(pIdx) || pIdx < 0 || pIdx >= palette.length) return null;
+        rows.push([prevM, segs[0], code, dur, dest, palette[pIdx].slice()]);
+      } else {
+        rows.push([prevM, segs[0], code, dur, dest]);
+      }
     }
     return rows;
   }
@@ -174,7 +257,8 @@ export class ScheduleCache {
    */
   async pack(schedule, meta = {}) {
     if (!this.#validator.validate(schedule)) return null;
-    const inner = JSON.stringify({
+    /** @type {Record<string, unknown>} */
+    const innerObj = {
       fs: schedule.feed_start,
       fe: schedule.feed_end,
       h: schedule.holidays,
@@ -182,12 +266,14 @@ export class ScheduleCache {
       ws: ScheduleCache.#encodeSmartRows(schedule.weekday.sb, Direction.SB),
       en: ScheduleCache.#encodeSmartRows(schedule.weekend.nb, Direction.NB),
       es: ScheduleCache.#encodeSmartRows(schedule.weekend.sb, Direction.SB),
-    });
-    const z = await ScheduleCache.#deflateToBase64(inner);
+    };
+    if (schedule.waypoints) innerObj.w = schedule.waypoints;
+    const z = await ScheduleCache.#deflateToBase64(JSON.stringify(innerObj));
     /** @type {PackedScheduleStateV2} */
     const state = {
       v: StateVersion.V2,
       st: this.#stationId,
+      wp: this.#waypoints.signature,
       ok_at: Math.floor(meta.ok_at || 0),
       try_at: Math.floor(meta.try_at || 0),
       etag: meta.etag || "",
@@ -212,6 +298,7 @@ export class ScheduleCache {
     if (stId !== this.#stationId) return null;
 
     if (state.v === StateVersion.V2 && typeof state.z === "string" && state.z.length > 0) {
+      if (state.wp && String(state.wp) !== this.#waypoints.signature) return null;
       try {
         const inner = JSON.parse(await ScheduleCache.#inflateFromBase64(state.z));
         const wn = ScheduleCache.#decodeSmartRows(inner?.wn, Direction.NB);
@@ -227,6 +314,9 @@ export class ScheduleCache {
           weekday: { nb: wn, sb: ws },
           weekend: { nb: en, sb: es },
         };
+        if (inner?.w && Array.isArray(inner.w.nb) && Array.isArray(inner.w.sb)) {
+          schedule.waypoints = { nb: inner.w.nb.map(String), sb: inner.w.sb.map(String) };
+        }
         return this.#validator.validate(schedule) ? schedule : null;
       } catch {
         return null;
@@ -263,6 +353,14 @@ export class ScheduleCache {
   shouldSync(state, nowSec, todayYmd, hasCached = ScheduleCache.hasCachedPayload(state)) {
     const cachedStation = state?.st ? String(state.st) : DEFAULT_STATION_ID;
     if (state && cachedStation !== this.#stationId) return true;
+    if (
+      state &&
+      state.v === StateVersion.V2 &&
+      state.wp &&
+      state.wp !== this.#waypoints.signature
+    ) {
+      return true;
+    }
 
     const tryAt = Number(state?.try_at || 0);
     const backoffSec =
@@ -272,6 +370,7 @@ export class ScheduleCache {
     if (tryAt > 0 && nowSec - tryAt < backoffSec) return false;
     if (!hasCached) return true;
     if (state && state.v !== StateVersion.V2) return true;
+    if (state && state.v === StateVersion.V2 && state.wp !== this.#waypoints.signature) return true;
 
     const okAt = Number(state?.ok_at || 0);
     if (nowSec - okAt >= GtfsFeedConfig.REFRESH_SEC) return true;

@@ -102,6 +102,7 @@ export const StationKey = Object.freeze({
   SUNNYVALE: "sunnyvale",
   SAN_FRANCISCO: "san_francisco",
   SJ_DIRIDON: "sj_diridon",
+  TAMIEN: "tamien",
   GILROY: "gilroy",
 });
 
@@ -163,6 +164,41 @@ export const WeatherIcon = Object.freeze({
   RAIN: "rain",
 });
 /** @typedef {typeof WeatherIcon[keyof typeof WeatherIcon]} WeatherIconValue */
+
+export const MiniWeatherIcon = Object.freeze({
+  SUN: "sun",
+  CLOUD: "cloud",
+  RAIN: "rain",
+});
+/** @typedef {typeof MiniWeatherIcon[keyof typeof MiniWeatherIcon]} MiniWeatherIconValue */
+
+export const TrackStopKind = Object.freeze({
+  STOP: "stop",
+  SKIP: "skip",
+  END: "end",
+});
+/** @typedef {typeof TrackStopKind[keyof typeof TrackStopKind]} TrackStopKindValue */
+
+export const WaypointOption = Object.freeze({
+  AUTO: "auto",
+  NONE: "none",
+});
+
+export const SparklineSpec = Object.freeze({
+  START_HOUR: 6,
+  END_HOUR: 22,
+  WIDTH: 176,
+  HEIGHT: 56,
+  BASE_Y: 52,
+  PLOT_H: 42,
+  RAIN_BAR_MIN_PCT: 20,
+  RAIN_BAR_WIDTH: 6,
+  MIN_TEMP_SPAN: 6,
+  TICK_INDICES: Object.freeze(
+    /** @type {readonly [number, number, number, number]} */ ([0, 6, 12, 16])
+  ),
+  MAX_WAYPOINTS: 3,
+});
 
 /**
  * WMO Weather Interpretation Codes (Table 4677) returned by Open-Meteo `current.weather_code`.

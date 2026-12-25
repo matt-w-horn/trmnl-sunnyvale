@@ -1,43 +1,43 @@
 // @ts-check
 
 import {
-  AlertLevel,
-  AlertMeta,
-  ApiEndpoint,
   BoardLimits,
-  BoardSource,
   Destination,
   DestinationName,
   Direction,
   DirectionList,
-  FetchJobKind,
-  RefreshDefaults,
   ScheduleKind,
   ScheduleKindList,
   ServiceCode,
   ServiceSpec,
+  SparklineSpec,
   SpecialStopId,
   StationKey,
-  TempUnit,
   TimeConst,
+  TrackStopKind,
 } from "../config/constants.js";
 import { SCHEDULE } from "../config/schedule.js";
-import { parseWeatherLocation, resolveStation } from "../config/stations.js";
-import { AlertEvaluator } from "./alerts.js";
+import {
+  STATION_INDEX,
+  resolveStation,
+  resolveWaypoints,
+  stationTrackName,
+} from "../config/stations.js";
 import { ClockFormatter, PACIFIC_CLOCK } from "./clock.js";
-import { WeatherFormatter } from "./weather.js";
 
 /**
  * @typedef {import("../config/constants.js").DirectionValue} DirectionValue
  * @typedef {import("../config/constants.js").ServiceCodeValue} ServiceCodeValue
  * @typedef {import("../config/constants.js").ServiceTypeValue} ServiceTypeValue
  * @typedef {import("../config/constants.js").DestinationValue} DestinationValue
- * @typedef {import("../config/constants.js").FetchJobKindValue} FetchJobKindValue
+ * @typedef {import("../config/constants.js").TrackStopKindValue} TrackStopKindValue
  * @typedef {import("../config/stations.js").ResolvedStation} ResolvedStation
+ * @typedef {import("../config/stations.js").ResolvedWaypoints} ResolvedWaypoints
  * @typedef {import("../gtfs/parser.js").ScheduleData} ScheduleData
- * @typedef {import("./alerts.js").ServiceAlert} ServiceAlert
- * @typedef {{ dep: number, code: ServiceCodeValue, dur: number, dest: DestinationValue }} TrainMetaEntry
- * @typedef {{ train: string, type: ServiceTypeValue, label: string, badge: string, svc_title: string, dep: string, mer: string, dep_short: string, dur: string, arr: string, arr_short: string, arr_full: string, arr_dest: DestinationValue, arr_epoch_ms: number | null, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, mins_away: number, epoch_ms: number, hero_sub: string, follow_lbl: string, arr_line: string, follow_arr: string, miss_line: string }} DepartureRow
+ * @typedef {import("../gtfs/parser.js").WaypointOffsets} WaypointOffsets
+ * @typedef {{ kind: TrackStopKindValue, name: string, time: string }} TrackStopRow
+ * @typedef {{ dep: number, code: ServiceCodeValue, dur: number, dest: DestinationValue, offsets?: WaypointOffsets }} TrainMetaEntry
+ * @typedef {{ train: string, type: ServiceTypeValue, label: string, badge: string, svc_title: string, dep: string, mer: string, dep_short: string, dur: string, arr: string, arr_short: string, arr_full: string, arr_dest: DestinationValue, arr_epoch_ms: number | null, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, mins_away: number, epoch_ms: number, hero_sub: string, follow_lbl: string, arr_line: string, follow_arr: string, miss_line: string, track_stops: TrackStopRow[] }} DepartureRow
  */
 
 export const SUNNYVALE_STOPS = Object.freeze({
@@ -46,13 +46,15 @@ export const SUNNYVALE_STOPS = Object.freeze({
 });
 
 /**
- * Departure board assembly, live/schedule merging, rail projection, and refresh scheduling.
+ * Departure board assembly, live/schedule merging, and route track projection.
  */
 export class BoardBuilder {
   /** @type {ScheduleData} */
   #schedule;
   /** @type {ResolvedStation} */
   #station;
+  /** @type {ResolvedWaypoints} */
+  #waypoints;
   /** @type {boolean} */
   #isDefaultStation;
   /** @type {boolean} */
@@ -63,21 +65,39 @@ export class BoardBuilder {
   #trainMeta;
 
   /**
-   * @param {{ schedule?: ScheduleData, stationId?: string, use24h?: boolean, clock?: ClockFormatter, trainMeta?: Map<string, TrainMetaEntry> }} [opts]
+   * @param {{ schedule?: ScheduleData, stationId?: string, waypoints?: ResolvedWaypoints | null, use24h?: boolean, clock?: ClockFormatter, trainMeta?: Map<string, TrainMetaEntry> }} [opts]
    */
   constructor({
     schedule = SCHEDULE,
     stationId = StationKey.SUNNYVALE,
+    waypoints = null,
     use24h = false,
     clock = PACIFIC_CLOCK,
     trainMeta,
   } = {}) {
     this.#schedule = schedule;
     this.#station = resolveStation(stationId);
+    this.#waypoints = waypoints || resolveWaypoints(this.#station.id);
     this.#isDefaultStation = this.#station.id === StationKey.SUNNYVALE;
     this.#use24h = use24h;
     this.#clock = clock;
     this.#trainMeta = trainMeta || BoardBuilder.buildTrainMeta(schedule);
+  }
+
+  get schedule() {
+    return this.#schedule;
+  }
+
+  get station() {
+    return this.#station;
+  }
+
+  get use24h() {
+    return this.#use24h;
+  }
+
+  get clock() {
+    return this.#clock;
   }
 
   /**
@@ -89,8 +109,12 @@ export class BoardBuilder {
     const map = new Map();
     for (const kind of ScheduleKindList) {
       for (const dir of DirectionList) {
-        for (const [dep, train, code, dur, dest] of schedule[kind][dir]) {
-          map.set(`${dir}:${train}`, { dep, code, dur, dest });
+        for (const row of schedule[kind][dir]) {
+          const [dep, train, code, dur, dest, offsets] = row;
+          map.set(
+            `${dir}:${train}`,
+            offsets ? { dep, code, dur, dest, offsets } : { dep, code, dur, dest }
+          );
         }
       }
     }
@@ -149,6 +173,92 @@ export class BoardBuilder {
   }
 
   /**
+   * @param {DirectionValue} direction
+   * @param {DestinationValue} dest
+   * @returns {string}
+   */
+  static #terminusStationId(direction, dest) {
+    if (direction === Direction.NB) return StationKey.SAN_FRANCISCO;
+    if (dest === Destination.TAMIEN) return StationKey.TAMIEN;
+    if (dest === Destination.GILROY) return StationKey.GILROY;
+    return StationKey.SJ_DIRIDON;
+  }
+
+  /**
+   * Builds the vertical route track rows (up to 3 intermediate stops + terminus) for a train.
+   * Shift-aware: depMin already reflects any live ExpectedDepartureTime delay.
+   * @param {{ direction: DirectionValue, depMin: number, dur: number | null, dest: DestinationValue, arrFull: string, offsets: WaypointOffsets | undefined, canceled: boolean }} params
+   * @returns {TrackStopRow[]}
+   */
+  #buildTrackStops({ direction, depMin, dur, dest, arrFull, offsets, canceled }) {
+    if (canceled) return [];
+    const arrDest = BoardBuilder.#arrivalDestTag(direction, dest);
+    const terminusId = BoardBuilder.#terminusStationId(direction, dest);
+    const terminusName = DestinationName[arrDest];
+    const originIdx = STATION_INDEX[this.#station.id];
+    const termIdx = STATION_INDEX[terminusId];
+
+    const schedWpIds =
+      direction === Direction.NB
+        ? this.#schedule.waypoints?.nb || []
+        : this.#schedule.waypoints?.sb || [];
+
+    /** @type {ResolvedStation[]} */
+    const chosen =
+      direction === Direction.NB ? this.#waypoints.nb.slice() : this.#waypoints.sb.slice();
+
+    // Auto-include San Jose Diridon on Tamien/Gilroy trains when origin is north of SJ and slots allow.
+    if (
+      direction === Direction.SB &&
+      (dest === Destination.TAMIEN || dest === Destination.GILROY) &&
+      originIdx < STATION_INDEX[StationKey.SJ_DIRIDON] &&
+      !chosen.some((s) => s.id === StationKey.SJ_DIRIDON) &&
+      chosen.length < SparklineSpec.MAX_WAYPOINTS
+    ) {
+      chosen.push(resolveStation(StationKey.SJ_DIRIDON));
+      chosen.sort((a, b) => STATION_INDEX[a.id] - STATION_INDEX[b.id]);
+    }
+
+    /** @type {TrackStopRow[]} */
+    const stops = [];
+    if (Array.isArray(offsets) && schedWpIds.length > 0) {
+      for (const st of chosen) {
+        const idx = STATION_INDEX[st.id];
+        const strictlyBetween =
+          direction === Direction.NB
+            ? idx < originIdx && idx > termIdx
+            : idx > originIdx && idx < termIdx;
+        if (!strictlyBetween) continue;
+        const pos = schedWpIds.indexOf(st.id);
+        if (pos < 0 || pos >= offsets.length) continue;
+        const off = offsets[pos];
+        if (off != null && Number.isFinite(off)) {
+          stops.push({
+            kind: TrackStopKind.STOP,
+            name: stationTrackName(st.id),
+            time: this.#clock.timeParts(depMin + off, this.#use24h).full,
+          });
+        } else {
+          stops.push({
+            kind: TrackStopKind.SKIP,
+            name: stationTrackName(st.id),
+            time: "skips",
+          });
+        }
+      }
+    }
+
+    if (dur != null && arrFull) {
+      stops.push({
+        kind: TrackStopKind.END,
+        name: terminusName,
+        time: arrFull,
+      });
+    }
+    return stops;
+  }
+
+  /**
    * @param {{ direction: DirectionValue, svc: { type: ServiceTypeValue, label: string, badge: string }, train: string, dur: number | null, dest: DestinationValue, arrShort: string, arrFull: string, delay: number, canceled: boolean }} params
    */
   #buildDetailStrings({ direction, svc, train, dur, dest, arrShort, arrFull, delay, canceled }) {
@@ -158,7 +268,7 @@ export class BoardBuilder {
     if (canceled) {
       return {
         hero_sub: `${svcTitle} · Canceled`,
-        follow_lbl: svc.label,
+        follow_lbl: svcTitle,
         arr_line: "",
         follow_arr: "Canceled",
         miss_line: "",
@@ -173,8 +283,6 @@ export class BoardBuilder {
       heroSub = `${svcTitle} · late +${delay} min`;
     } else if (dest === Destination.NONSTOP) {
       heroSub = [svcTitle, durStr, Destination.NONSTOP].filter(Boolean).join(" · ");
-    } else if (dest === Destination.TAMIEN || dest === Destination.GILROY) {
-      heroSub = [svcTitle, durStr, dest].filter(Boolean).join(" · ");
     } else {
       heroSub = durStr ? `${svcTitle} · ${durStr}` : svcTitle;
     }
@@ -188,7 +296,7 @@ export class BoardBuilder {
 
     return {
       hero_sub: heroSub,
-      follow_lbl: svc.label,
+      follow_lbl: svcTitle,
       arr_line: arrLine,
       follow_arr: arrShort,
       miss_line: "",
@@ -275,6 +383,15 @@ export class BoardBuilder {
         delay,
         canceled,
       });
+      const trackStops = this.#buildTrackStops({
+        direction,
+        depMin: depParts.minOfDay,
+        dur,
+        dest,
+        arrFull: arrTp ? arrTp.full : "",
+        offsets: meta?.offsets,
+        canceled,
+      });
 
       rows.push({
         train: train || svc.badge,
@@ -298,6 +415,7 @@ export class BoardBuilder {
         mins_away: minsAway,
         epoch_ms: depMs,
         ...details,
+        track_stops: trackStops,
       });
     }
 
@@ -331,7 +449,8 @@ export class BoardBuilder {
         : ScheduleKind.WEEKDAY;
       const table = this.#schedule[kind][direction];
 
-      for (const [depMin, train, code, dur, dest] of table) {
+      for (const row of table) {
+        const [depMin, train, code, dur, dest, offsets] = row;
         const deltaMin = dayOffset * TimeConst.MIN_PER_DAY + depMin - nowParts.minOfDay;
         if (deltaMin < 0) continue;
         if (dayOffset === -1 && depMin < TimeConst.MIN_PER_DAY) continue;
@@ -352,6 +471,15 @@ export class BoardBuilder {
           arrShort: arrTp.short,
           arrFull: arrTp.full,
           delay: 0,
+          canceled: false,
+        });
+        const trackStops = this.#buildTrackStops({
+          direction,
+          depMin,
+          dur,
+          dest,
+          arrFull: arrTp.full,
+          offsets,
           canceled: false,
         });
 
@@ -377,6 +505,7 @@ export class BoardBuilder {
           mins_away: deltaMin,
           epoch_ms: depEpochMs,
           ...details,
+          track_stops: trackStops,
         });
       }
     }
@@ -422,11 +551,11 @@ export class BoardBuilder {
           const m = deltaMin % 60;
           deltaTag = m ? ` (+${h}h ${m}m)` : ` (+${h} hr)`;
         }
-        missLine = `If missed: ${next.arr_full}${deltaTag}`;
+        missLine = `If missed: ${hero.arr_dest} ${next.arr_full}${deltaTag}`;
       } else if (hero.arr_dest !== next.arr_dest) {
         missLine = `Next: ${DestinationName[next.arr_dest]} ${next.arr_full}`;
       } else {
-        missLine = `Next: ${next.arr_full}`;
+        missLine = `Next: ${DestinationName[next.arr_dest]} ${next.arr_full}`;
       }
     }
     return rows.map((row, idx) => (idx === 0 ? { ...row, miss_line: missLine } : row));
@@ -464,7 +593,25 @@ export class BoardBuilder {
   /** @param {DepartureRow[]} list */
   static cleanMinimalRows(list) {
     return list.map(
-      ({
+      (
+        {
+          train,
+          type,
+          dep,
+          mer,
+          dep_short,
+          delay,
+          canceled,
+          live,
+          hero_sub,
+          follow_lbl,
+          arr_line,
+          follow_arr,
+          miss_line,
+          track_stops,
+        },
+        idx
+      ) => ({
         train,
         type,
         dep,
@@ -478,274 +625,8 @@ export class BoardBuilder {
         arr_line,
         follow_arr,
         miss_line,
-      }) => ({
-        train,
-        type,
-        dep,
-        mer,
-        dep_short,
-        delay,
-        canceled,
-        live,
-        hero_sub,
-        follow_lbl,
-        arr_line,
-        follow_arr,
-        miss_line,
+        ...(idx === 0 ? { track_stops } : {}),
       })
     );
-  }
-
-  /**
-   * @param {Date | string | number} nowDate
-   * @param {DepartureRow[]} nbList
-   * @param {DepartureRow[]} sbList
-   * @param {{ debounceSec?: number, clusterSec?: number, postDepartBufferSec?: number, preServiceLeadSec?: number, maxSleepSec?: number }} [opts]
-   */
-  computeNextRefreshSeconds(
-    nowDate,
-    nbList,
-    sbList,
-    {
-      debounceSec = RefreshDefaults.DEBOUNCE_SEC,
-      clusterSec = RefreshDefaults.CLUSTER_SEC,
-      postDepartBufferSec = RefreshDefaults.POST_DEPART_BUFFER_SEC,
-      preServiceLeadSec = RefreshDefaults.PRE_SERVICE_LEAD_SEC,
-      maxSleepSec = RefreshDefaults.MAX_SLEEP_SEC,
-    } = {}
-  ) {
-    const nowMs = (nowDate instanceof Date ? nowDate : new Date(nowDate)).getTime();
-    const upcoming = [...(nbList || []), ...(sbList || [])]
-      .filter((t) => !t.canceled && Number.isFinite(t.epoch_ms) && t.epoch_ms > nowMs)
-      .map((t) => t.epoch_ms)
-      .sort((a, b) => a - b);
-
-    if (upcoming.length === 0) return debounceSec;
-
-    const firstSec = Math.round((upcoming[0] - nowMs) / 1000);
-    if (firstSec > RefreshDefaults.OVERNIGHT_GAP_SEC) {
-      return Math.max(debounceSec, Math.min(maxSleepSec, firstSec - preServiceLeadSec));
-    }
-
-    let clusterEndMs = upcoming[0];
-    for (let i = 1; i < upcoming.length; i++) {
-      if (upcoming[i] - clusterEndMs <= clusterSec * 1000) clusterEndMs = upcoming[i];
-      else break;
-    }
-
-    const targetSec = Math.round((clusterEndMs - nowMs) / 1000) + postDepartBufferSec;
-    return Math.max(debounceSec, Math.min(maxSleepSec, targetSec));
-  }
-
-  /**
-   * @param {Date | string | number} nowDate
-   * @param {{ windowMin?: number }} [opts]
-   */
-  shouldPushWebhook(nowDate, { windowMin = RefreshDefaults.WEBHOOK_WINDOW_MIN } = {}) {
-    const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
-    const parts = this.#clock.getParts(now);
-    const tableKey = this.#clock.isWeekendSchedule(parts, this.#schedule)
-      ? ScheduleKind.WEEKEND
-      : ScheduleKind.WEEKDAY;
-    const allMins = [...this.#schedule[tableKey].nb, ...this.#schedule[tableKey].sb].map(
-      (r) => r[0]
-    );
-
-    const prevParts = this.#clock.getShiftedParts(parts, -1);
-    const prevKey = this.#clock.isWeekendSchedule(prevParts, this.#schedule)
-      ? ScheduleKind.WEEKEND
-      : ScheduleKind.WEEKDAY;
-    const prevOvernight = [...this.#schedule[prevKey].nb, ...this.#schedule[prevKey].sb]
-      .map((r) => r[0])
-      .filter((m) => m >= TimeConst.MIN_PER_DAY - windowMin)
-      .map((m) => m - TimeConst.MIN_PER_DAY);
-
-    const combined = [...allMins, ...prevOvernight];
-    const minNow = parts.minOfDay;
-
-    if (allMins.length > 0) {
-      const firstMorning = Math.min(...allMins);
-      const wakeStart = firstMorning - RefreshDefaults.PRE_SERVICE_LEAD_MIN;
-      if (minNow >= wakeStart && minNow < wakeStart + windowMin) return true;
-    }
-
-    return combined.some((depMin) => {
-      const elapsed = minNow - depMin;
-      return elapsed >= 1 && elapsed <= windowMin;
-    });
-  }
-
-  /** @param {DepartureRow[]} list */
-  static #stripInternalFields(list) {
-    return list.map(
-      ({
-        epoch_ms: _e,
-        label: _l,
-        badge: _b,
-        arr: _a,
-        arr_short: _as,
-        arr_full: _af,
-        arr_dest: _ad,
-        arr_epoch_ms: _ae,
-        mins_away: _m,
-        ...rest
-      }) => rest
-    );
-  }
-
-  /**
-   * @param {{ url: string, headers: Record<string, string>, fetchImpl: typeof fetch, timeoutMs: number }} params
-   */
-  static async #fetchTextWithTimeout({ url, headers, fetchImpl, timeoutMs }) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error("Upstream timeout")), timeoutMs);
-    try {
-      const res = await fetchImpl(url, { method: "GET", headers, signal: controller.signal });
-      if (!res.ok) throw new Error(`Upstream HTTP ${res.status}`);
-      return await res.text();
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /**
-   * @param {{ apiKey?: string, now?: Date | string | number, fetchImpl?: typeof fetch, timeoutMs?: number, forceFallback?: boolean, includeWeather?: boolean, weatherLocation?: string, tempUnit?: string }} [opts]
-   */
-  async build({
-    apiKey = "",
-    now = new Date(),
-    fetchImpl = globalThis.fetch,
-    timeoutMs = BoardLimits.FETCH_TIMEOUT_MS,
-    forceFallback = false,
-    includeWeather = true,
-    weatherLocation = "",
-    tempUnit = TempUnit.FAHRENHEIT,
-  } = {}) {
-    const wxLoc = parseWeatherLocation(weatherLocation, this.#station);
-    const wxFmt = new WeatherFormatter({
-      fallbackLabel: wxLoc.fallbackLabel,
-      use24h: this.#use24h,
-      tempUnit,
-      clock: this.#clock,
-    });
-    const alertEval = new AlertEvaluator(this.#station);
-
-    const nowDate = now instanceof Date ? now : new Date(now);
-    const nowMs = nowDate.getTime();
-    const nowParts = this.#clock.getParts(nowDate);
-
-    /** @type {DepartureRow[] | null} */
-    let nbLive = null;
-    /** @type {DepartureRow[] | null} */
-    let sbLive = null;
-    let liveOkCount = 0;
-    /** @type {ServiceAlert} */
-    let alert = AlertEvaluator.empty();
-    let wx = wxFmt.fallback();
-
-    const canFetch = typeof fetchImpl === "function";
-    const wantLive511 = !forceFallback && Boolean(apiKey) && canFetch;
-    const wantWeather = includeWeather && !forceFallback && canFetch;
-
-    /** @type {Array<{ kind: FetchJobKindValue, promise: Promise<string> }>} */
-    const jobs = [];
-    if (wantLive511) {
-      const h511 = { Accept: "application/json", "Accept-Encoding": "gzip" };
-      const encKey = encodeURIComponent(apiKey);
-      const stopBase = `${ApiEndpoint.SF511_STOP_BASE}&api_key=${encKey}`;
-      const alertUrl = `${ApiEndpoint.SF511_ALERTS_BASE}&api_key=${encKey}`;
-      jobs.push(
-        {
-          kind: FetchJobKind.NB,
-          promise: BoardBuilder.#fetchTextWithTimeout({
-            url: `${stopBase}&stopCode=${this.#station.nb}`,
-            headers: h511,
-            fetchImpl,
-            timeoutMs,
-          }),
-        },
-        {
-          kind: FetchJobKind.SB,
-          promise: BoardBuilder.#fetchTextWithTimeout({
-            url: `${stopBase}&stopCode=${this.#station.sb}`,
-            headers: h511,
-            fetchImpl,
-            timeoutMs,
-          }),
-        },
-        {
-          kind: FetchJobKind.ALERTS,
-          promise: BoardBuilder.#fetchTextWithTimeout({
-            url: alertUrl,
-            headers: h511,
-            fetchImpl,
-            timeoutMs: Math.min(timeoutMs, BoardLimits.SUB_FETCH_TIMEOUT_MS),
-          }),
-        }
-      );
-    }
-    if (wantWeather) {
-      jobs.push({
-        kind: FetchJobKind.WX,
-        promise: BoardBuilder.#fetchTextWithTimeout({
-          url: wxFmt.buildOpenMeteoUrl(wxLoc),
-          headers: { Accept: "application/json", "User-Agent": ApiEndpoint.USER_AGENT },
-          fetchImpl,
-          timeoutMs: Math.min(timeoutMs, BoardLimits.SUB_FETCH_TIMEOUT_MS),
-        }),
-      });
-    }
-
-    const settled = await Promise.allSettled(jobs.map((j) => j.promise));
-    for (let idx = 0; idx < settled.length; idx++) {
-      const res = settled[idx];
-      if (res.status !== "fulfilled") continue;
-      const kind = jobs[idx].kind;
-      try {
-        if (kind === FetchJobKind.NB) {
-          nbLive = this.parseStopMonitoring(res.value, Direction.NB, nowMs);
-          if (nbLive.length > 0) liveOkCount += 1;
-        } else if (kind === FetchJobKind.SB) {
-          sbLive = this.parseStopMonitoring(res.value, Direction.SB, nowMs);
-          if (sbLive.length > 0) liveOkCount += 1;
-        } else if (kind === FetchJobKind.ALERTS) {
-          alert = alertEval.parse(res.value, nowMs);
-        } else if (kind === FetchJobKind.WX) {
-          wx = wxFmt.parse(res.value, nowParts);
-        }
-      } catch {
-        // Upstream parse errors degrade cleanly to schedule / fallbackWeather.
-      }
-    }
-
-    /** @type {DepartureRow[]} */
-    const allLive = [...(nbLive || []), ...(sbLive || [])];
-    if (!alert.active && allLive.length > 0 && allLive.every((r) => r.canceled)) {
-      const meta = AlertMeta[AlertLevel.SUSPENDED];
-      alert = {
-        active: true,
-        level: meta.level,
-        badge: meta.badge,
-        text: "Upcoming Caltrain departures are canceled — check caltrain.com",
-      };
-    }
-
-    const nbFull = this.mergeWithSchedule(nbLive, Direction.NB, nowDate);
-    const sbFull = this.mergeWithSchedule(sbLive, Direction.SB, nowDate);
-    const source = liveOkCount > 0 ? BoardSource.LIVE : BoardSource.SCHEDULE;
-    const asOf = this.#clock.timeParts(nowParts.minOfDay, this.#use24h).full;
-
-    return {
-      station: this.#station.name,
-      zone: this.#station.zone,
-      source,
-      as_of: asOf,
-      status_label: source === BoardSource.LIVE ? `Live · ${asOf}` : `OFFLINE · SCHED ${asOf}`,
-      next_refresh_seconds: this.computeNextRefreshSeconds(nowDate, nbFull, sbFull),
-      alert,
-      wx,
-      nb: BoardBuilder.#stripInternalFields(nbFull),
-      sb: BoardBuilder.#stripInternalFields(sbFull),
-    };
   }
 }

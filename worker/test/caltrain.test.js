@@ -26,7 +26,9 @@ import {
   parseCaltrainGtfsZip,
   parseWeatherLocation,
   resolveStation,
+  resolveWaypoints,
   shouldSyncGtfs,
+  stationTrackName,
   unpackScheduleState,
   validateSchedule,
 } from "../src/gtfs.js";
@@ -813,13 +815,12 @@ test("Full 24-hour 5-minute invariant sweep (288 weekday + 288 weekend ticks)", 
           `${label} tick ${tick}: bad dep_short ${row.dep_short}`
         );
         assert.ok(
-          row.hero_sub.length > 0 && row.hero_sub.length <= 30,
+          row.hero_sub.length > 0 && row.hero_sub.length <= 32,
           `${label} tick ${tick}: hero_sub overflow "${row.hero_sub}"`
         );
-        assert.ok(
-          row.follow_lbl === "Express" ||
-            row.follow_lbl === "Limited" ||
-            row.follow_lbl === "Local",
+        assert.match(
+          row.follow_lbl,
+          /^(Express|Limited|Local) \S+$/,
           `${label} tick ${tick}: unexpected follow_lbl "${row.follow_lbl}"`
         );
         assert.match(
@@ -834,8 +835,25 @@ test("Full 24-hour 5-minute invariant sweep (288 weekday + 288 weekend ticks)", 
         );
         if (idx === 0) {
           assert.ok(
-            row.miss_line.length > 0 && row.miss_line.length <= 30,
+            Array.isArray(row.track_stops) &&
+              row.track_stops.length >= 1 &&
+              row.track_stops.length <= 4,
+            `${label} tick ${tick}: hero track_stops must have 1..4 rows`
+          );
+          assert.equal(
+            row.track_stops[row.track_stops.length - 1].kind,
+            "end",
+            `${label} tick ${tick}: last track stop must be terminus end`
+          );
+          assert.ok(
+            row.miss_line.length > 0 && row.miss_line.length <= 36,
             `${label} tick ${tick}: miss_line overflow "${row.miss_line}"`
+          );
+        } else {
+          assert.equal(
+            row.track_stops,
+            undefined,
+            `${label} tick ${tick}: follow-up rows omit track_stops to keep payload slim`
           );
         }
       }
@@ -951,7 +969,7 @@ test("parseStopMonitoring handles hostile 511 payloads, boundaries, deduplicatio
     ]
   );
   assert.equal(rows[3].dur, "64m", "Unknown NB local train uses sensible default duration");
-  assert.equal(rows[4].follow_lbl, "Local");
+  assert.equal(rows[4].follow_lbl, "Local 113");
   assert.equal(rows[4].hero_sub, "Local 113 · late +45 min");
 });
 
@@ -1203,7 +1221,7 @@ test("Worker HTTP methods, /health secret isolation, and scheduled() cron webhoo
   );
 });
 
-test("Static SCHEDULE passes validateSchedule invariants and packs v2 deflate-raw cleanly under 1000B", async () => {
+test("Static SCHEDULE passes validateSchedule invariants and packs v2 deflate-raw cleanly under 1300B", async () => {
   assert.equal(validateSchedule(SCHEDULE), true);
   const packed = await packScheduleState(SCHEDULE, {
     ok_at: 1798171200,
@@ -1214,7 +1232,7 @@ test("Static SCHEDULE passes validateSchedule invariants and packs v2 deflate-ra
   assert.ok(packed, "Expected packScheduleState to succeed");
   assert.equal(packed.v, 2);
   const byteLen = Buffer.byteLength(JSON.stringify(packed), "utf8");
-  assert.ok(byteLen < 1000, `Packed v2 Sunnyvale state unexpectedly large: ${byteLen}B`);
+  assert.ok(byteLen < 1300, `Packed v2 Sunnyvale state unexpectedly large: ${byteLen}B`);
   assert.deepEqual(await unpackScheduleState(packed), SCHEDULE);
 
   // 3x expanded schedule stress test (150 wk/dir + 100 we/dir = 500 trains + hyphenated train ID)
@@ -1582,10 +1600,11 @@ test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps,
     },
   });
   assert.equal(b1.nb[0].arr_line, "Arrives 8:34 AM");
-  assert.equal(b1.nb[0].miss_line, "If missed: 8:28 AM (-6 min)");
-  assert.equal(b1.nb[1].follow_lbl, "Express");
+  assert.equal(b1.nb[0].miss_line, "If missed: SF 8:28 AM (-6 min)");
+  assert.equal(b1.nb[1].follow_lbl, "Express 507");
   assert.equal(b1.nb[1].follow_arr, "8:28a");
-  assert.match(b1.sb[0].hero_sub, /Tamien$/);
+  assert.equal(b1.sb[0].hero_sub, "Local 124 · 20 min");
+  assert.equal(b1.sb[0].track_stops[b1.sb[0].track_stops.length - 1].name, "Tamien");
   assert.match(b1.sb[0].arr_line, /^Arrives Tamien /);
   assert.match(b1.sb[0].miss_line, /^Next: San Jose /);
 
@@ -1620,8 +1639,8 @@ test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps,
       return new Response("offline", { status: 503 });
     },
   });
-  assert.equal(b2.nb[0].miss_line, "If missed: 8:34 AM (same)");
-  assert.equal(b2.sb[0].miss_line, "If missed: 8:45 AM (+1 hr)");
+  assert.equal(b2.nb[0].miss_line, "If missed: SF 8:34 AM (same)");
+  assert.equal(b2.sb[0].miss_line, "If missed: SJ 8:45 AM (+1 hr)");
 
   const hr15Sb = wrapSiri([
     mkVisit(
@@ -1648,7 +1667,7 @@ test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps,
       return new Response("offline", { status: 503 });
     },
   });
-  assert.equal(b2b.sb[0].miss_line, "If missed: 9:00 AM (+1h 15m)");
+  assert.equal(b2b.sb[0].miss_line, "If missed: SJ 9:00 AM (+1h 15m)");
 
   // 4. Hero canceled + 2nd train canceled -> skips 2nd train and points miss_line to 3rd running train
   const skipCanceledNb = wrapSiri([
@@ -1675,12 +1694,14 @@ test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps,
     },
   });
   assert.equal(b3.nb[0].arr_line, "");
-  assert.equal(b3.nb[0].miss_line, "Next: 8:53 AM");
-  assert.equal(b3.nb[1].follow_lbl, "Local");
+  assert.deepEqual(b3.nb[0].track_stops, []);
+  assert.equal(b3.nb[0].miss_line, "Next: San Francisco 8:53 AM");
+  assert.equal(b3.nb[1].follow_lbl, "Local 111");
   assert.equal(b3.nb[1].follow_arr, "Canceled");
   assert.equal(b3.sb[0].miss_line, "");
+  assert.deepEqual(b3.sb[0].track_stops, []);
   assert.equal(b3.sb[1].follow_arr, "Canceled");
-  assert.equal(b3.sb[2].follow_lbl, "Express");
+  assert.equal(b3.sb[2].follow_lbl, "Express 506");
 
   // 5. Midnight rollover (11:55 PM -> 12:35 AM -> arrives 1:39 AM; next morning gap > 180m omits delta)
   const midnightBoard = await buildBoardPayload({
@@ -1695,7 +1716,7 @@ test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps,
     "Overnight >3h gap must not display bloated +300 min tag"
   );
 
-  // 6. 24-hour clock mode across hero, arr_line, miss_line, follow_arr, and sun_line
+  // 6. 24-hour clock mode across hero, arr_line, miss_line, follow_arr, track_stops, and sun_line
   const board24 = await buildBoardPayload({
     now: fixedNow,
     use24h: true,
@@ -1704,15 +1725,29 @@ test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps,
   assert.equal(board24.nb[0].mer, "");
   assert.match(board24.nb[0].dep, /^\d{2}:\d{2}$/);
   assert.match(board24.nb[0].arr_line, /^Arrives \d{2}:\d{2}$/);
-  assert.match(board24.nb[0].miss_line, /^If missed: \d{2}:\d{2} \(\+\d+ min\)$/);
+  assert.match(board24.nb[0].miss_line, /^If missed: SF \d{2}:\d{2} \(\+\d+ min\)$/);
   assert.match(board24.nb[1].follow_arr, /^\d{2}:\d{2}$/);
+  assert.ok(
+    board24.nb[0].track_stops.every((s) => s.time === "skips" || /^\d{2}:\d{2}$/.test(s.time)),
+    "24h mode must format all track_stops times as HH:MM"
+  );
 
   // 7. Weather boundary conditions: exact rain_warn threshold (29% false vs 30% true) and extreme negative/3-digit temps
   const mkWx = (temp, hi, lo, rainPct) =>
     parseOpenMeteo(
       JSON.stringify({
-        current: { time: "2026-12-24T12:00", temperature_2m: temp, weather_code: 0, is_day: 1 },
-        hourly: { temperature_2m: Array(24).fill(temp) },
+        current: {
+          time: "2026-12-24T12:00",
+          temperature_2m: temp,
+          apparent_temperature: temp - 2,
+          weather_code: 0,
+          is_day: 1,
+        },
+        hourly: {
+          temperature_2m: Array(24).fill(temp),
+          precipitation_probability: Array(24).fill(0),
+          weather_code: Array(24).fill(0),
+        },
         daily: {
           temperature_2m_max: [hi],
           temperature_2m_min: [lo],
@@ -1729,13 +1764,228 @@ test("Stage 6D boundary conditions: overtakes, simultaneous arrival, 1h/3h gaps,
   assert.equal(mkWx(62, 72, 51, 30).rain_warn, true, "30% rain must trigger rain_warn");
   const cold = mkWx(-12.4, -4.6, -18.2, 0);
   assert.equal(cold.now, "-12°");
+  assert.equal(cold.now_3digit, true);
   assert.equal(cold.high, "-5°");
   assert.equal(cold.low, "-18°");
   const hot = mkWx(104.3, 108.7, 74.1, 100);
   assert.equal(hot.now, "104°");
+  assert.equal(hot.now_3digit, true);
   assert.equal(hot.high, "109°");
   assert.equal(hot.rain, "100% rain");
   assert.equal(hot.rain_warn, true);
+});
+
+test("Route track waypoints: resolution, corridor ordering, auto-SJ on Tamien, express skips, live delay shift, and cache invalidation", async () => {
+  // 1. Default Sunnyvale waypoints
+  const svlDef = resolveWaypoints("sunnyvale");
+  assert.deepEqual(
+    svlDef.nb.map((s) => s.id),
+    ["mountain_view", "palo_alto", "san_mateo"]
+  );
+  assert.deepEqual(
+    svlDef.sb.map((s) => s.id),
+    ["lawrence", "santa_clara"]
+  );
+  assert.deepEqual(
+    svlDef.sbTracked.map((s) => s.id),
+    ["lawrence", "santa_clara", "sj_diridon"]
+  );
+  assert.equal(stationTrackName("sj_diridon"), "San Jose");
+  assert.equal(stationTrackName("south_sf"), "South SF");
+  assert.equal(stationTrackName("california_ave"), "California Ave");
+
+  // 2. Explicit user stops: deduplicated, corridor-sorted, wrong-direction filtered, "none" hides all
+  const customWp = resolveWaypoints("sunnyvale", {
+    nbStops: ["millbrae", "palo_alto", "lawrence", "palo_alto", "san_francisco"],
+    sbStops: ["none", "none", "none"],
+  });
+  assert.deepEqual(
+    customWp.nb.map((s) => s.id),
+    ["palo_alto", "millbrae"]
+  );
+  assert.deepEqual(customWp.sb, []);
+
+  // 3. Terminal station waypoints stay clean
+  assert.deepEqual(resolveWaypoints("san_francisco").nb, []);
+  assert.deepEqual(resolveWaypoints("gilroy").sb, []);
+
+  // 4. Sunnyvale NB Express, SB Nonstop Express (skips), and SB Tamien (auto-SJ = 4 rows)
+  const peakNow = new Date("2026-12-24T07:05:00-08:00"); // 7:05 AM Thu
+  const peakBoard = await buildBoardPayload({ now: peakNow, forceFallback: true });
+  // Next SB train after 7:05 AM is 502 Express Nonstop at 7:09 AM -> skips Lawrence & Santa Clara, ends at San Jose
+  assert.equal(peakBoard.sb[0].train, "502");
+  assert.deepEqual(peakBoard.sb[0].track_stops, [
+    { kind: "skip", name: "Lawrence", time: "skips" },
+    { kind: "skip", name: "Santa Clara", time: "skips" },
+    { kind: "end", name: "San Jose", time: "7:20 AM" },
+  ]);
+
+  // Weekend Tamien train 606 at 9:59 AM -> Lawrence, Santa Clara, auto-SJ, Tamien (4 rows)
+  const wkndNow = new Date("2026-12-26T09:50:00-08:00"); // Sat 9:50 AM
+  const wkndBoard = await buildBoardPayload({ now: wkndNow, forceFallback: true });
+  assert.equal(wkndBoard.sb[0].train, "606");
+  assert.equal(wkndBoard.sb[0].track_stops.length, 4);
+  assert.deepEqual(
+    wkndBoard.sb[0].track_stops.map((s) => [s.kind, s.name]),
+    [
+      ["stop", "Lawrence"],
+      ["stop", "Santa Clara"],
+      ["stop", "San Jose"],
+      ["end", "Tamien"],
+    ]
+  );
+
+  // 5. Live +8 min delay on Express 507 shifts every intermediate stop and terminus arrival by +8 min!
+  const delayed507 = JSON.stringify({
+    ServiceDelivery: {
+      StopMonitoringDelivery: {
+        MonitoredStopVisit: [
+          {
+            MonitoredVehicleJourney: {
+              LineRef: "Express",
+              FramedVehicleJourneyRef: { DatedVehicleJourneyRef: "507" },
+              DestinationName: "San Francisco",
+              MonitoredCall: {
+                AimedDepartureTime: "2026-12-24T15:32:00Z", // 7:32 AM PST
+                ExpectedDepartureTime: "2026-12-24T15:40:00Z", // 7:40 AM PST (+8 min!)
+              },
+            },
+          },
+        ],
+      },
+    },
+  });
+  const liveDelayBoard = await buildBoardPayload({
+    apiKey: "k",
+    now: new Date("2026-12-24T15:25:00Z"),
+    fetchImpl: async (url) =>
+      String(url).includes("stopCode=70221")
+        ? new Response(delayed507, { status: 200 })
+        : new Response("offline", { status: 503 }),
+  });
+  assert.equal(liveDelayBoard.nb[0].delay, 8);
+  assert.equal(liveDelayBoard.nb[0].dep, "7:40");
+  // Scheduled 507 offsets from Sunnyvale: MV +4m -> 7:44 AM, PA +11m -> 7:51 AM, SM +27m -> 8:07 AM, SF +50m -> 8:30 AM
+  assert.deepEqual(liveDelayBoard.nb[0].track_stops, [
+    { kind: "stop", name: "Mountain View", time: "7:44 AM" },
+    { kind: "stop", name: "Palo Alto", time: "7:51 AM" },
+    { kind: "stop", name: "San Mateo", time: "8:07 AM" },
+    { kind: "end", name: "San Francisco", time: "8:30 AM" },
+  ]);
+
+  // 6. Changing waypoint config invalidates packed v2 cache and triggers immediate sync
+  const baseSec = 1_798_171_200;
+  const packedDefault = await packScheduleState(SCHEDULE, { ok_at: baseSec, try_at: baseSec });
+  assert.ok(packedDefault?.wp);
+  assert.equal(
+    await unpackScheduleState(packedDefault, "sunnyvale", customWp),
+    null,
+    "Mismatched waypoint signature must invalidate cached v2 state"
+  );
+  assert.equal(
+    shouldSyncGtfs(packedDefault, baseSec + 30, "20261224", "sunnyvale", true, customWp),
+    true,
+    "Changing waypoints must trigger immediate GTFS sync"
+  );
+});
+
+test("Weather sparkline geometry, Adaptive Olive rain bars, dry day, sunrise/sunset, 24h labels, and offline fallback", () => {
+  const nowParts = getPacificParts(new Date("2026-12-25T10:15:00-08:00")); // Fri Dec 25 10:15 AM PST
+  const wetPayload = {
+    current: {
+      time: "2026-12-25T10:15",
+      temperature_2m: 55.2,
+      apparent_temperature: 52.8,
+      weather_code: 0,
+      is_day: 1,
+    },
+    hourly: {
+      temperature_2m: [
+        48, 48, 48, 48, 48, 48, 49, 49.2, 50.1, 52, 55, 57.4, 59.1, 60, 59.4, 58, 56.1, 54, 52.2,
+        50.8, 49.8, 49, 48.5, 48,
+      ],
+      precipitation_probability: [
+        5, 5, 5, 5, 5, 5, 10, 10, 10, 15, 15, 20, 25, 30, 45, 60, 75, 86, 80, 65, 40, 25, 10, 5,
+      ],
+      weather_code: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 3, 3, 3, 61, 61, 63, 63, 61, 61, 3, 2, 1],
+    },
+    daily: {
+      temperature_2m_max: [60.1],
+      temperature_2m_min: [48.9],
+      precipitation_probability_max: [86],
+      sunset: ["2026-12-25T16:56"],
+      sunrise: ["2026-12-25T07:20", "2026-12-26T07:21"],
+    },
+  };
+
+  const wet = parseOpenMeteo(wetPayload, nowParts, "Sunnyvale, CA", false);
+  assert.equal(wet.date_label, "Fri Dec 25");
+  assert.equal(wet.feels_line, "Clear · Feels 53°");
+  assert.equal(wet.rain_peak_label, "86% · 5p");
+  assert.equal(wet.sun_short, "4:56p");
+  assert.equal(wet.sun_is_rise, false);
+  assert.ok(wet.spark, "Expected precomputed sparkline");
+  assert.match(wet.spark.path_d, /^M \d+\.\d+,\d+\.\d+ C /);
+  assert.equal(wet.spark.has_rain, true);
+  assert.ok(wet.spark.bars.length > 0);
+  for (const b of wet.spark.bars) {
+    assert.ok(
+      Number.isInteger(b.x) && Number.isInteger(b.y) && Number.isInteger(b.h),
+      "Rain bar rects must be integer-snapped"
+    );
+  }
+  assert.deepEqual(wet.spark.labels, ["6a", "12p", "6p", "10p"]);
+  assert.deepEqual(
+    wet.parts.map((p) => p.icon),
+    ["sun", "rain", "rain"]
+  );
+
+  // 24h mode uses 06 / 12 / 18 / 22 axis labels and 16:56 sunset
+  const wet24 = parseOpenMeteo(wetPayload, nowParts, "Sunnyvale, CA", true);
+  assert.equal(wet24.sun_short, "16:56");
+  assert.equal(wet24.rain_peak_label, "86% · 17");
+  assert.deepEqual(wet24.spark?.labels, ["06", "12", "18", "22"]);
+
+  // Dry day -> zero rain bars, "0%" peak label, long condition omits "· Feels" cleanly
+  const dry = parseOpenMeteo(
+    {
+      current: {
+        time: "2026-12-25T06:15",
+        temperature_2m: 64,
+        apparent_temperature: 63,
+        weather_code: 2,
+        is_day: 1,
+      },
+      hourly: {
+        temperature_2m: Array(24).fill(64),
+        precipitation_probability: Array(24).fill(0),
+        weather_code: Array(24).fill(0),
+      },
+      daily: {
+        temperature_2m_max: [70],
+        temperature_2m_min: [52],
+        precipitation_probability_max: [0],
+        sunset: ["2026-12-25T16:56"],
+        sunrise: ["2026-12-25T07:20", "2026-12-26T07:21"],
+      },
+    },
+    nowParts,
+    "Sunnyvale, CA",
+    false
+  );
+  assert.equal(dry.feels_line, "Partly Cloudy");
+  assert.equal(dry.rain_peak_label, "0%");
+  assert.equal(dry.sun_is_rise, true);
+  assert.equal(dry.sun_short, "7:20a");
+  assert.equal(dry.spark?.has_rain, false);
+  assert.deepEqual(dry.spark?.bars, []);
+
+  // Missing hourly data degrades cleanly to spark: null
+  const noHourly = parseOpenMeteo(
+    { current: { temperature_2m: 55, weather_code: 0, is_day: 1 }, daily: {} },
+    nowParts
+  );
+  assert.equal(noHourly.spark, null);
 });
 
 test("CALTRAIN_STATIONS catalog, resolveStation, and parseWeatherLocation invariants", () => {

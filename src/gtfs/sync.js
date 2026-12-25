@@ -13,6 +13,7 @@ import { GtfsScheduleParser } from "./parser.js";
 /**
  * @typedef {import("../config/constants.js").GtfsSourceValue} GtfsSourceValue
  * @typedef {import("../config/constants.js").GtfsCacheStateValue} GtfsCacheStateValue
+ * @typedef {import("../config/stations.js").ResolvedWaypoints} ResolvedWaypoints
  * @typedef {import("./parser.js").ScheduleData} ScheduleData
  * @typedef {import("./cache.js").AnyTrmnlState} AnyTrmnlState
  * @typedef {import("./cache.js").ScheduleCache} ScheduleCache
@@ -25,6 +26,8 @@ import { GtfsScheduleParser } from "./parser.js";
 export class GtfsSyncClient {
   /** @type {string} */
   #stationId;
+  /** @type {ResolvedWaypoints | null} */
+  #waypoints;
   /** @type {string} */
   #apiKey;
   /** @type {AnyTrmnlState | null} */
@@ -37,15 +40,16 @@ export class GtfsSyncClient {
   #parser;
 
   /**
-   * @param {{ stationId: string, apiKey: string, prevState: AnyTrmnlState | null, hasCached: boolean, cache: ScheduleCache }} opts
+   * @param {{ stationId: string, waypoints?: ResolvedWaypoints | null, apiKey: string, prevState: AnyTrmnlState | null, hasCached: boolean, cache: ScheduleCache }} opts
    */
-  constructor({ stationId, apiKey, prevState, hasCached, cache }) {
+  constructor({ stationId, waypoints = null, apiKey, prevState, hasCached, cache }) {
     this.#stationId = stationId;
+    this.#waypoints = waypoints;
     this.#apiKey = apiKey;
     this.#prevState = prevState;
     this.#hasCached = hasCached;
     this.#cache = cache;
-    this.#parser = new GtfsScheduleParser(stationId);
+    this.#parser = new GtfsScheduleParser(stationId, waypoints);
   }
 
   /**
@@ -86,14 +90,17 @@ export class GtfsSyncClient {
 
   /**
    * Fetches GTFS from Trillium first, falling back to 511 datafeeds if Trillium fails and apiKey exists.
-   * Never sends Trillium conditional headers to 511 (or vice versa).
+   * Never sends Trillium conditional headers to 511 (or vice versa), and skips conditional
+   * headers when waypoint selection changed so we re-extract fresh waypoint offsets.
    * @param {number} timeoutMs
    * @returns {Promise<GtfsFetchResult>}
    */
   async fetchWithFallback(timeoutMs) {
     const prevSrc = this.#prevState && "src" in this.#prevState ? this.#prevState.src : undefined;
+    const prevWp = this.#prevState && "wp" in this.#prevState ? this.#prevState.wp : undefined;
+    const wpMatches = !this.#waypoints || prevWp === this.#waypoints.signature;
     const useTrilliumCond = Boolean(
-      this.#hasCached && (!prevSrc || prevSrc === GtfsSource.TRILLIUM)
+      this.#hasCached && wpMatches && (!prevSrc || prevSrc === GtfsSource.TRILLIUM)
     );
     try {
       return await GtfsSyncClient.#fetchZip(GtfsFeedConfig.TRILLIUM_URL, {
@@ -104,7 +111,7 @@ export class GtfsSyncClient {
       });
     } catch (trilliumErr) {
       if (!this.#apiKey) throw trilliumErr;
-      const use511Cond = Boolean(this.#hasCached && prevSrc === GtfsSource.SF511);
+      const use511Cond = Boolean(this.#hasCached && wpMatches && prevSrc === GtfsSource.SF511);
       const url511 = `${GtfsFeedConfig.SF511_DATAFEED_BASE}&api_key=${encodeURIComponent(this.#apiKey)}`;
       return GtfsSyncClient.#fetchZip(url511, {
         etag: use511Cond ? this.#prevState?.etag : undefined,

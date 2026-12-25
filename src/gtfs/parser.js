@@ -16,7 +16,7 @@ import {
   ValidationBounds,
   ZipSpec,
 } from "../config/constants.js";
-import { DEFAULT_STATION_ID, resolveStation } from "../config/stations.js";
+import { DEFAULT_STATION_ID, resolveStation, resolveWaypoints } from "../config/stations.js";
 import { ZipArchive } from "./zip.js";
 
 /**
@@ -25,8 +25,10 @@ import { ZipArchive } from "./zip.js";
  * @typedef {import("../config/constants.js").ServiceCodeValue} ServiceCodeValue
  * @typedef {import("../config/constants.js").DestinationValue} DestinationValue
  * @typedef {import("../config/stations.js").ResolvedStation} ResolvedStation
- * @typedef {[number, string, ServiceCodeValue, number, DestinationValue]} ScheduleTuple
- * @typedef {{ feed_start: string, feed_end: string, holidays: string[], weekday: { nb: ScheduleTuple[], sb: ScheduleTuple[] }, weekend: { nb: ScheduleTuple[], sb: ScheduleTuple[] } }} ScheduleData
+ * @typedef {import("../config/stations.js").ResolvedWaypoints} ResolvedWaypoints
+ * @typedef {Array<number | null>} WaypointOffsets
+ * @typedef {[number, string, ServiceCodeValue, number, DestinationValue] | [number, string, ServiceCodeValue, number, DestinationValue, WaypointOffsets]} ScheduleTuple
+ * @typedef {{ feed_start: string, feed_end: string, holidays: string[], waypoints?: { nb: string[], sb: string[] }, weekday: { nb: ScheduleTuple[], sb: ScheduleTuple[] }, weekend: { nb: ScheduleTuple[], sb: ScheduleTuple[] } }} ScheduleData
  * @typedef {{ service_id: string, start_date?: string, end_date?: string }} ServiceChoice
  * @typedef {{ serviceId: string, routeName: string, train: string, headsign: string }} TripRecord
  */
@@ -36,15 +38,22 @@ const YMD_RE = /^\d{8}$/;
 const TRAIN_ID_RE = /^[A-Za-z0-9_-]{1,12}$/;
 
 /**
- * Extracts and validates a single station's weekday/weekend timetable from a Caltrain GTFS ZIP.
+ * Extracts and validates a single station's weekday/weekend timetable (plus configured
+ * intermediate waypoint arrival offsets) from a Caltrain GTFS ZIP.
  */
 export class GtfsScheduleParser {
   /** @type {ResolvedStation} */
   #station;
+  /** @type {ResolvedWaypoints} */
+  #waypoints;
 
-  /** @param {string} [stationId] */
-  constructor(stationId = DEFAULT_STATION_ID) {
+  /**
+   * @param {string} [stationId]
+   * @param {ResolvedWaypoints | null} [waypoints]
+   */
+  constructor(stationId = DEFAULT_STATION_ID, waypoints = null) {
     this.#station = resolveStation(stationId);
+    this.#waypoints = waypoints || resolveWaypoints(this.#station.id);
   }
 
   /** @param {string} hms */
@@ -97,12 +106,14 @@ export class GtfsScheduleParser {
 
   /**
    * Single-pass indexOf scanner for stop_times.txt to avoid splitting huge files into line arrays.
+   * Collects target station departures, trip terminal arrivals, and watched waypoint arrivals.
    * @param {string} stopTimesText
    * @param {Map<string, TripRecord>} tripById
    * @param {string} nbStopId
    * @param {string} sbStopId
+   * @param {Set<string>} watchedStopIds
    */
-  static #scanStopTimes(stopTimesText, tripById, nbStopId, sbStopId) {
+  static #scanStopTimes(stopTimesText, tripById, nbStopId, sbStopId, watchedStopIds) {
     const clean =
       stopTimesText.charCodeAt(0) === ZipSpec.UTF8_BOM ? stopTimesText.slice(1) : stopTimesText;
     const firstNl = clean.indexOf("\n");
@@ -124,6 +135,8 @@ export class GtfsScheduleParser {
     const targetStopByTrip = new Map();
     /** @type {Map<string, { stopId: string, seq: number, arrMin: number | null }>} */
     const lastStopByTrip = new Map();
+    /** @type {Map<string, Map<string, number>>} */
+    const waypointArrByTrip = new Map();
 
     let pos = firstNl + 1;
     while (pos < clean.length) {
@@ -147,11 +160,19 @@ export class GtfsScheduleParser {
               depMin,
             });
           }
+          if (arrMin != null && watchedStopIds.has(stopId)) {
+            let wpMap = waypointArrByTrip.get(tripId);
+            if (!wpMap) {
+              wpMap = new Map();
+              waypointArrByTrip.set(tripId, wpMap);
+            }
+            wpMap.set(stopId, arrMin);
+          }
         }
       }
       pos = nl + 1;
     }
-    return { targetStopByTrip, lastStopByTrip };
+    return { targetStopByTrip, lastStopByTrip, waypointArrByTrip };
   }
 
   /**
@@ -354,11 +375,12 @@ export class GtfsScheduleParser {
    * @param {unknown} row
    * @param {DirectionValue} dir
    * @param {number} prevDep
+   * @param {number | null} expectedWpLen
    * @returns {number | null}
    */
-  #validateRow(row, dir, prevDep) {
-    if (!Array.isArray(row) || row.length !== 5) return null;
-    const [dep, train, code, dur, dest] = row;
+  #validateRow(row, dir, prevDep, expectedWpLen) {
+    if (!Array.isArray(row) || (row.length !== 5 && row.length !== 6)) return null;
+    const [dep, train, code, dur, dest, offsets] = row;
     if (!Number.isInteger(dep) || dep < 0 || dep > TimeConst.MAX_GTFS_DEP_MIN || dep < prevDep) {
       return null;
     }
@@ -383,6 +405,13 @@ export class GtfsScheduleParser {
     } else if (dur < ValidationBounds.GENERIC_DUR.MIN || dur > ValidationBounds.GENERIC_DUR.MAX) {
       return null;
     }
+    if (row.length === 6) {
+      if (!Array.isArray(offsets)) return null;
+      if (expectedWpLen != null && offsets.length !== expectedWpLen) return null;
+      for (const off of offsets) {
+        if (off !== null && (!Number.isInteger(off) || off <= 0 || off >= dur)) return null;
+      }
+    }
     return dep;
   }
 
@@ -400,6 +429,9 @@ export class GtfsScheduleParser {
       return false;
     }
 
+    const wpNbLen = Array.isArray(s.waypoints?.nb) ? s.waypoints.nb.length : null;
+    const wpSbLen = Array.isArray(s.waypoints?.sb) ? s.waypoints.sb.length : null;
+
     const isSunnyvale = this.#station.id === DEFAULT_STATION_ID;
     const checks = [
       {
@@ -407,34 +439,38 @@ export class GtfsScheduleParser {
         dir: Direction.NB,
         min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WK : 0,
         max: ValidationBounds.MAX_WK_TRIPS,
+        wpLen: wpNbLen,
       },
       {
         rows: s.weekday?.sb,
         dir: Direction.SB,
         min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WK : 0,
         max: ValidationBounds.MAX_WK_TRIPS,
+        wpLen: wpSbLen,
       },
       {
         rows: s.weekend?.nb,
         dir: Direction.NB,
         min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WE : 0,
         max: ValidationBounds.MAX_WE_TRIPS,
+        wpLen: wpNbLen,
       },
       {
         rows: s.weekend?.sb,
         dir: Direction.SB,
         min: isSunnyvale ? ValidationBounds.SUNNYVALE_MIN_WE : 0,
         max: ValidationBounds.MAX_WE_TRIPS,
+        wpLen: wpSbLen,
       },
     ];
 
     let totalTrips = 0;
-    for (const { rows, dir, min, max } of checks) {
+    for (const { rows, dir, min, max, wpLen } of checks) {
       if (!Array.isArray(rows) || rows.length < min || rows.length > max) return false;
       totalTrips += rows.length;
       let prevDep = -1;
       for (const row of rows) {
-        const nextDep = this.#validateRow(row, dir, prevDep);
+        const nextDep = this.#validateRow(row, dir, prevDep, wpLen);
         if (nextDep === null) return false;
         prevDep = nextDep;
       }
@@ -457,11 +493,17 @@ export class GtfsScheduleParser {
     }
 
     const tripById = GtfsScheduleParser.#indexRoutesAndTrips(files);
+    const nbWpStops = this.#waypoints.nb;
+    const sbWpStops = this.#waypoints.sbTracked;
+    /** @type {Set<string>} */
+    const watchedStopIds = new Set([...nbWpStops.map((s) => s.nb), ...sbWpStops.map((s) => s.sb)]);
+
     let scanned = GtfsScheduleParser.#scanStopTimes(
       files[GtfsFile.STOP_TIMES],
       tripById,
       this.#station.nb,
-      this.#station.sb
+      this.#station.sb,
+      watchedStopIds
     );
     if (scanned.targetStopByTrip.size === 0 && files[GtfsFile.STOPS]) {
       const resolvedIds = this.#resolveStopIdsByName(files[GtfsFile.STOPS]);
@@ -473,7 +515,8 @@ export class GtfsScheduleParser {
           files[GtfsFile.STOP_TIMES],
           tripById,
           resolvedIds.nb,
-          resolvedIds.sb
+          resolvedIds.sb,
+          watchedStopIds
         );
       }
     }
@@ -507,6 +550,10 @@ export class GtfsScheduleParser {
       feed_start: feedStart,
       feed_end: feedEnd,
       holidays: GtfsScheduleParser.#collectHolidays(calDateRows, weSvc?.service_id),
+      waypoints: {
+        nb: nbWpStops.map((s) => s.id),
+        sb: sbWpStops.map((s) => s.id),
+      },
       weekday: { nb: [], sb: [] },
       weekend: { nb: [], sb: [] },
     };
@@ -530,7 +577,8 @@ export class GtfsScheduleParser {
           : weSvc && trip.serviceId === weSvc.service_id
             ? ScheduleKind.WEEKEND
             : null;
-      const dur = last.arrMin - stStop.depMin;
+      const depMin = stStop.depMin;
+      const dur = last.arrMin - depMin;
       if (!kind || dur <= 0) continue;
 
       const code = GtfsScheduleParser.#routeToServiceCode(trip.routeName, trip.train);
@@ -541,7 +589,27 @@ export class GtfsScheduleParser {
         last.stopId,
         last.seq - stStop.seq
       );
-      schedule[kind][stStop.dir].push([stStop.depMin, trip.train, code, dur, dest]);
+      const wpList = stStop.dir === Direction.NB ? nbWpStops : sbWpStops;
+      const wpArrMap = scanned.waypointArrByTrip.get(tripId);
+      /** @type {ScheduleTuple} */
+      const row =
+        wpList.length > 0
+          ? [
+              depMin,
+              trip.train,
+              code,
+              dur,
+              dest,
+              wpList.map((s) => {
+                const sid = stStop.dir === Direction.NB ? s.nb : s.sb;
+                const arrMin = wpArrMap?.get(sid);
+                if (arrMin == null) return null;
+                const off = arrMin - depMin;
+                return off > 0 && off < dur ? off : null;
+              }),
+            ]
+          : [depMin, trip.train, code, dur, dest];
+      schedule[kind][stStop.dir].push(row);
     }
 
     for (const kind of ScheduleKindList) {

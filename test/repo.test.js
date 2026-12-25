@@ -334,20 +334,23 @@ test("Worker buildBoardPayload and Serverless transform.js produce identical out
   // Express 507 at 7:32 AM (50 min) -> Arrives 8:22 AM; next Local 111 delayed +6 min to 7:48 AM (64 min) -> Arrives 8:52 AM (+30 min)
   assert.equal(serverlessOut.nb[0].hero_sub, "Express 507 · 50 min");
   assert.equal(serverlessOut.nb[0].arr_line, "Arrives 8:22 AM");
-  assert.equal(serverlessOut.nb[0].miss_line, "If missed: 8:52 AM (+30 min)");
+  assert.equal(serverlessOut.nb[0].miss_line, "If missed: SF 8:52 AM (+30 min)");
+  assert.equal(serverlessOut.nb[0].track_stops.length, 4);
   assert.equal(serverlessOut.nb[1].hero_sub, "Local 111 · late +6 min");
-  assert.equal(serverlessOut.nb[1].follow_lbl, "Local");
+  assert.equal(serverlessOut.nb[1].follow_lbl, "Local 111");
   assert.equal(serverlessOut.nb[1].follow_arr, "8:52a");
-  // Canceled SB hero 404 shows no arr_line, "Canceled" follow_arr, and plain "Next: ..." miss_line
+  assert.equal(serverlessOut.nb[1].track_stops, undefined);
+  // Canceled SB hero 404 shows no arr_line, empty track_stops, "Canceled" follow_arr, and "Next: ..." miss_line
   assert.equal(serverlessOut.sb[0].arr_line, "");
+  assert.deepEqual(serverlessOut.sb[0].track_stops, []);
   assert.equal(serverlessOut.sb[0].follow_arr, "Canceled");
   assert.match(
     serverlessOut.sb[0].miss_line,
-    /^Next: (?:(?:San Jose|Tamien|Gilroy) )?\d{1,2}:\d{2} [AP]M$/
+    /^Next: (?:San Jose|Tamien|Gilroy) \d{1,2}:\d{2} [AP]M$/
   );
 });
 
-test("caltrain-minimal-focus full.liquid references only real transform.js fields and enforces Stage 6D zero-aliasing & visual invariants", async () => {
+test("caltrain-minimal-focus full.liquid references only real transform.js fields and enforces zero-aliasing & visual invariants", async () => {
   const liquid = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/full.liquid"), "utf8");
   const ctx = loadTransformSandbox("caltrain-minimal-focus/src/transform.js", async () => {
     throw new Error("offline");
@@ -365,12 +368,19 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
     ["alert", "text"],
     ["wx", "icon"],
     ["wx", "now"],
+    ["wx", "now_3digit"],
     ["wx", "cond"],
+    ["wx", "feels_line"],
+    ["wx", "date_label"],
     ["wx", "high"],
     ["wx", "low"],
     ["wx", "rain"],
+    ["wx", "rain_peak_label"],
     ["wx", "rain_warn"],
     ["wx", "sun_line"],
+    ["wx", "sun_short"],
+    ["wx", "sun_is_rise"],
+    ["wx", "spark"],
     ["wx", "parts"],
     ["nb"],
     ["sb"],
@@ -387,10 +397,13 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
   }
   for (const part of sample.wx.parts) {
     assert.ok(
-      Object.hasOwn(part, "lbl") && Object.hasOwn(part, "t") && Object.hasOwn(part, "peak")
+      Object.hasOwn(part, "lbl") &&
+        Object.hasOwn(part, "t") &&
+        Object.hasOwn(part, "icon") &&
+        Object.hasOwn(part, "peak")
     );
   }
-  for (const row of [...sample.nb, ...sample.sb]) {
+  for (const [idx, row] of [...sample.nb.entries(), ...sample.sb.entries()]) {
     for (const field of [
       "train",
       "type",
@@ -407,16 +420,20 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
     ]) {
       assert.ok(Object.hasOwn(row, field), `Missing train field "${field}"`);
     }
-    assert.ok(
-      row.follow_lbl === "Express" || row.follow_lbl === "Limited" || row.follow_lbl === "Local",
-      `follow_lbl must be unabbreviated tier name, got "${row.follow_lbl}"`
+    assert.match(
+      row.follow_lbl,
+      /^(Express|Limited|Local) \S+$/,
+      `follow_lbl must include unabbreviated tier + train number, got "${row.follow_lbl}"`
     );
+    if (idx === 0) {
+      assert.ok(Array.isArray(row.track_stops) && row.track_stops.length >= 1);
+    }
   }
   assert.match(sample.nb[0].arr_line, /^Arrives \d{1,2}:\d{2} [AP]M$/);
-  assert.match(sample.nb[0].miss_line, /^If missed: \d{1,2}:\d{2} [AP]M/);
+  assert.match(sample.nb[0].miss_line, /^If missed: SF \d{1,2}:\d{2} [AP]M/);
   assert.match(sample.nb[1].follow_arr, /^\d{1,2}:\d{2}[ap]$/);
 
-  // Guard against broken font fallbacks (TRMNL Framework 3.4 ships "Inter Variable", "TRMNL21", "TRMNL16")
+  // Guard against broken font fallbacks (TRMNL Framework 3.4 ships "Inter Variable", "TRMNL21", "TRMNL16", "TRMNL12")
   assert.ok(
     !liquid.includes("Inter Display"),
     "full.liquid must not declare missing Inter Display"
@@ -424,27 +441,43 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
   assert.ok(liquid.includes('"Inter Variable"'), 'full.liquid must reference "Inter Variable"');
   assert.ok(liquid.includes('"TRMNL21"'), 'full.liquid must reference "TRMNL21"');
   assert.ok(liquid.includes('"TRMNL16"'), 'full.liquid must reference "TRMNL16"');
+  assert.ok(liquid.includes('"TRMNL12"'), 'full.liquid must reference "TRMNL12"');
 
-  // Stage 6D anti-regression guards:
+  // Final approved layout, aliasing, and 4-ink BWRY anti-regression guards:
   // 1. Even 48px header height (prevents 0.5px vertical drift on Zone pill & status pills)
   assert.match(liquid, /\.mf-top\s*\{[^}]*height:\s*48px;/s, ".mf-top must be even 48px height");
-  // 2. Stippled Platinum Zone pill restored
+  // 2. Symmetric 14px vertical divider gutters (176 | 30 | 258 | 30 | 258 = 752px with 24px outer padding)
+  assert.match(
+    liquid,
+    /\.mf-main\s*\{[^}]*width:\s*752px;[^}]*grid-template-columns:\s*176px 30px 258px 30px 258px;/s,
+    ".mf-main must use symmetric 176/30/258/30/258 grid"
+  );
+  assert.match(
+    liquid,
+    /\.mf-vdiv::after\s*\{[^}]*left:\s*14px;[^}]*width:\s*2px;[^}]*background:\s*#FFFFFF;/s,
+    ".mf-vdiv::after must be centered solid 2px #FFFFFF"
+  );
+  // 3. Stippled Platinum Zone pill preserved
   assert.match(
     liquid,
     /\.mf-zone-pill\s*\{[^}]*background-image:\s*url\("data:image\/png;base64,[^"]+"\);[^}]*image-rendering:\s*pixelated;/s,
     ".mf-zone-pill must use pixelated 2x2 Platinum stipple background"
   );
-  // 3. Solid crisp 2px dividers (never dithered silver rules)
-  assert.ok(
-    !liquid.includes("mf-srule"),
-    "full.liquid must use crisp solid 2px dividers, not dithered mf-srule"
-  );
+  // 4. Adaptive 2x2 Olive rain patterns (50Y/25B/25W Dark + 50Y/50B Light) + centered graph panel
+  assert.ok(liquid.includes('id="pat-olive-dark"'), "full.liquid must define pat-olive-dark");
+  assert.ok(liquid.includes('id="pat-olive-light"'), "full.liquid must define pat-olive-light");
   assert.match(
     liquid,
-    /\.mf-vdiv::after\s*\{[^}]*width:\s*2px;[^}]*background:\s*#FFFFFF;/s,
-    ".mf-vdiv::after must be solid 2px #FFFFFF"
+    /\.mf-wx-mid-wrap\s*\{[^}]*justify-content:\s*center;[^}]*border-top:\s*2px solid #FFFFFF;[^}]*border-bottom:\s*2px solid #FFFFFF;/s,
+    ".mf-wx-mid-wrap must vertically center the sparkline between two 2px rules"
   );
-  // 4. White numerals with black border (paint-order:stroke fill) on Orange Limited 4 and Champagne Local 1
+  // 5. 3-digit temperature scaling class prevents H/L clipping on 100F+ or -10C days
+  assert.match(
+    liquid,
+    /\.mf-wx-big--3\s*\{[^}]*font-size:\s*56px;/s,
+    ".mf-wx-big--3 must scale down 3-digit temperatures cleanly"
+  );
+  // 6. White numerals with black border (paint-order:stroke fill) on Orange Limited 4 and Champagne Local 1
   const borderedBadgeMatches =
     liquid.match(/paint-order:stroke fill" stroke="#000000" stroke-width="4\.5"/g) || [];
   assert.equal(
@@ -452,13 +485,13 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
     4,
     "Both NB & SB Limited 4 and Champagne Local 1 badges (4 total) must use white-with-black-border numerals"
   );
-  // 5. Fixed 36px direction header keeps overnight / empty columns horizontally aligned
+  // 7. Fixed 36px direction header keeps overnight / empty columns horizontally aligned
   assert.match(
     liquid,
     /\.mf-dir-row\s*\{[^}]*height:\s*36px;/s,
     ".mf-dir-row must have fixed 36px height"
   );
-  // 6. Fixed integer hero time widths lock TRMNL16 AM/PM onto exact integer x (0 AA pixels)
+  // 8. Fixed integer hero time widths lock TRMNL16 AM/PM onto exact integer x (0 AA pixels)
   assert.match(
     liquid,
     /\.mf-t-big--4\s*\{\s*width:\s*158px;\s*\}/,
@@ -469,30 +502,33 @@ test("caltrain-minimal-focus full.liquid references only real transform.js field
     /\.mf-t-big--5\s*\{\s*width:\s*202px;\s*\}/,
     "Missing integer .mf-t-big--5 width"
   );
-  // 7. Crisp 1-bit TRMNL21 Bold on follow-up times and weather daypart temps (zero AA on yellow pills)
+  // 9. Crisp 1-bit TRMNL12 Bold on follow-up times (zero AA on yellow pills)
   assert.match(
     liquid,
-    /\.mf-item-t\s*\{[^}]*font-family:\s*"TRMNL21"[^}]*-webkit-font-smoothing:\s*none;/s,
-    ".mf-item-t must use 1-bit TRMNL21 Bold"
+    /\.mf-item-t\s*\{[^}]*font-family:\s*"TRMNL12"[^}]*-webkit-font-smoothing:\s*none;/s,
+    ".mf-item-t must use 1-bit TRMNL12 Bold"
   );
-  assert.match(
-    liquid,
-    /\.mf-wx-item-t\s*\{[^}]*font-family:\s*"TRMNL21"[^}]*-webkit-font-smoothing:\s*none;/s,
-    ".mf-wx-item-t must use 1-bit TRMNL21 Bold"
+  // 10. Crisp 14x14 crispEdges pixel-snapped follow-up markers (6 total, zero half-pixel AA bleed!)
+  const marker14Matches =
+    liquid.match(/width="14" height="14" viewBox="0 0 14 14" shape-rendering="crispEdges"/g) || [];
+  assert.equal(
+    marker14Matches.length,
+    6,
+    "Follow-up rows must use 14x14 crispEdges pixel-snapped markers (3 tiers x 2 columns)"
   );
-  // 8. Unified <rect>-only crispEdges 13x12 arrival-stop icon in both hero & follow-ups (4 total)
-  const arrIconMatches = liquid.match(/viewBox="0 0 13 12" shape-rendering="crispEdges"/g) || [];
+  // 11. Crisp 11x10 crispEdges arrival-stop icon in follow-up rows (2 total)
+  const arrIconMatches = liquid.match(/viewBox="0 0 11 10" shape-rendering="crispEdges"/g) || [];
   assert.equal(
     arrIconMatches.length,
-    4,
-    "Unified 13x12 crispEdges arrival-stop icon must appear on NB/SB hero and NB/SB follow-up rows (4 total)"
+    2,
+    "11x10 crispEdges arrival-stop icon must appear on NB & SB follow-up rows (2 total)"
   );
-  // 9. Image 4 of 7 18x18 follow-up markers restored
-  const marker18Matches = liquid.match(/width="18" height="18" viewBox="0 0 18 18"/g) || [];
+  // 12. Crisp 14x18 crispEdges vertical route track segments (2 total: NB & SB)
+  const trackMatches = liquid.match(/viewBox="0 0 14 18" shape-rendering="crispEdges"/g) || [];
   assert.equal(
-    marker18Matches.length,
-    6,
-    "Follow-up rows must use 18x18 markers (3 tiers x 2 columns)"
+    trackMatches.length,
+    2,
+    "14x18 crispEdges vertical route track SVG must appear on NB & SB columns (2 total)"
   );
 
   // Every weather icon emitted by transform.js is explicitly handled (or rendered by the sun else branch)
@@ -1023,6 +1059,29 @@ test("caltrain-minimal-focus transform.js applies station, light theme, 24h cloc
     )
   );
   assert.equal(sjOut.sb_dir_label, "↓ Gilroy");
+
+  // Custom Route Stops (nb_stop_1..3 / sb_stop_1..3) hide stops when set to "none" and trigger re-sync when changed
+  const noneOut = JSON.parse(
+    JSON.stringify(
+      await ctxSf.run({
+        trmnl: {
+          plugin_settings: {
+            custom_fields_values: {
+              nb_stop_1: "none",
+              nb_stop_2: "none",
+              nb_stop_3: "none",
+              sb_stop_1: "none",
+              sb_stop_2: "none",
+              sb_stop_3: "none",
+            },
+          },
+        },
+      })
+    )
+  );
+  assert.equal(noneOut.nb[0].track_stops.length, 1, "nb_stop=none leaves only terminus on track");
+  assert.equal(noneOut.nb[0].track_stops[0].kind, "end");
+  assert.equal(noneOut.nb[0].track_stops[0].name, "San Francisco");
 });
 
 test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATIONS and full.liquid enforces BWRY + empty-state + truncation guards", () => {
@@ -1038,6 +1097,12 @@ test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATION
     "station",
     "theme",
     "time_format",
+    "nb_stop_1",
+    "nb_stop_2",
+    "nb_stop_3",
+    "sb_stop_1",
+    "sb_stop_2",
+    "sb_stop_3",
     "weather_location",
     "temp_unit",
     "api_key",
@@ -1068,8 +1133,13 @@ test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATION
   );
   assert.match(
     liquid,
-    /\.mf-wx-foot\s*>\s*div\s*\{[^}]*text-overflow:\s*ellipsis;/s,
-    ".mf-wx-foot > div must truncate long station names cleanly"
+    /\.mf-wx-sub\s*\{[^}]*text-overflow:\s*ellipsis;/s,
+    ".mf-wx-sub must truncate long weather descriptions cleanly"
+  );
+  assert.match(
+    liquid,
+    /\.mf-stop-name\s*\{[^}]*text-overflow:\s*ellipsis;/s,
+    ".mf-stop-name must truncate long station names cleanly"
   );
 });
 

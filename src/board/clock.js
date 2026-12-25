@@ -8,6 +8,21 @@ import { SCHEDULE } from "../config/schedule.js";
  * @typedef {{ year: number, month: number, day: number, weekday: string, hour: number, minute: number, second: number, yyyymmdd: string, minOfDay: number }} PacificParts
  */
 
+const MONTH_SHORT = Object.freeze([
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+]);
+
 /**
  * Timezone, holiday, and 12h/24h clock formatting utilities for Caltrain Pacific time.
  */
@@ -74,6 +89,27 @@ export class ClockFormatter {
     return this.getParts(
       new Date(Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day + dayOffset, 12, 0, 0))
     );
+  }
+
+  /**
+   * @param {PacificParts} parts
+   * @returns {string}
+   */
+  formatShortDate(parts) {
+    const mon = MONTH_SHORT[parts.month - 1] || "";
+    return mon ? `${parts.weekday} ${mon} ${parts.day}` : parts.weekday;
+  }
+
+  /**
+   * @param {number} hour24
+   * @param {boolean} [use24h]
+   * @returns {string}
+   */
+  formatCompactHour(hour24, use24h = false) {
+    const h = ((Math.floor(hour24) % 24) + 24) % 24;
+    if (use24h) return String(h).padStart(2, "0");
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}${h < 12 ? "a" : "p"}`;
   }
 
   /**
@@ -148,6 +184,15 @@ export class ClockFormatter {
   formatLocalIsoTime(isoLocal, use24h = false) {
     const mins = this.localIsoMinutes(isoLocal);
     return mins == null ? "" : this.timeParts(mins, use24h).full;
+  }
+
+  /**
+   * @param {string | undefined} isoLocal
+   * @param {boolean} [use24h]
+   */
+  formatLocalIsoShortTime(isoLocal, use24h = false) {
+    const mins = this.localIsoMinutes(isoLocal);
+    return mins == null ? "" : this.timeParts(mins, use24h).short;
   }
 }
 
