@@ -19,11 +19,14 @@ import {
 } from "../src/caltrain.js";
 import {
   CALTRAIN_GTFS_URL,
+  CALTRAIN_STATIONS,
   GTFS_REFRESH_SEC,
   GTFS_RETRY_BACKOFF_SEC,
   GTFS_STATE_MAX_BYTES,
   packScheduleState,
   parseCaltrainGtfsZip,
+  parseWeatherLocation,
+  resolveStation,
   shouldSyncGtfs,
   unpackScheduleState,
   validateSchedule,
@@ -1291,6 +1294,52 @@ test("shouldSyncGtfs enforces cold sync, 6h failure backoff, 7d cadence, and fee
   // Expired feed (todayYmd >= feed_end) triggers sync once 6h backoff clears
   assert.equal(shouldSyncGtfs(validState, baseSec + 3600, "20270131"), false);
   assert.equal(shouldSyncGtfs(validState, baseSec + GTFS_RETRY_BACKOFF_SEC, "20270131"), true);
+
+  // Switching station invalidates cached Sunnyvale state immediately even within 6h backoff
+  assert.equal(shouldSyncGtfs(validState, baseSec + 60, "20261224", "palo_alto"), true);
+  assert.equal(unpackScheduleState(validState, "palo_alto"), null);
+});
+
+test("CALTRAIN_STATIONS catalog, resolveStation, and parseWeatherLocation invariants", () => {
+  const entries = Object.entries(CALTRAIN_STATIONS);
+  assert.equal(entries.length, 30);
+
+  const nbStops = new Set();
+  const sbStops = new Set();
+  for (const [id, st] of entries) {
+    assert.ok(st.name.length > 0 && st.name.length <= 20, `Station name too long: ${st.name}`);
+    assert.match(st.zone, /^Zone [1-6]$/, `Bad zone for ${id}`);
+    assert.match(st.nb, /^70\d{3}$/, `Bad NB stop for ${id}`);
+    assert.match(st.sb, /^70\d{3}$/, `Bad SB stop for ${id}`);
+    assert.ok(!nbStops.has(st.nb), `Duplicate NB stop ${st.nb}`);
+    assert.ok(!sbStops.has(st.sb), `Duplicate SB stop ${st.sb}`);
+    nbStops.add(st.nb);
+    sbStops.add(st.sb);
+    assert.ok(st.lat > 36.9 && st.lat < 37.9, `Lat out of corridor bounds for ${id}`);
+    assert.ok(st.lon > -122.6 && st.lon < -121.4, `Lon out of corridor bounds for ${id}`);
+  }
+
+  assert.equal(resolveStation("palo_alto").name, "Palo Alto");
+  assert.equal(resolveStation("SUNNYVALE").nb, "70221");
+  assert.equal(resolveStation("nonexistent").id, "sunnyvale");
+  assert.equal(resolveStation("").id, "sunnyvale");
+
+  // parseWeatherLocation parses valid lat,lon and falls back to station coords on blank/invalid
+  const pa = resolveStation("palo_alto");
+  assert.deepEqual(parseWeatherLocation("", pa), {
+    lat: pa.lat,
+    lon: pa.lon,
+    custom: false,
+    fallbackLabel: "Palo Alto, CA",
+  });
+  assert.deepEqual(parseWeatherLocation("37.7749, -122.4194", pa), {
+    lat: 37.7749,
+    lon: -122.4194,
+    custom: true,
+    fallbackLabel: "37.77, -122.42",
+  });
+  assert.equal(parseWeatherLocation("999, 999", pa).custom, false);
+  assert.equal(parseWeatherLocation("not-coords", pa).custom, false);
 });
 
 test("LIVE Trillium GTFS zip integration test (runs when API_511_KEY or LIVE_GTFS is set)", async (t) => {

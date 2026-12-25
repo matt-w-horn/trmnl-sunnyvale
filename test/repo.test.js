@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { deflateRawSync } from "node:zlib";
 import { buildBoardPayload } from "../worker/src/caltrain.js";
-import { GTFS_STATE_MAX_BYTES } from "../worker/src/gtfs.js";
+import { CALTRAIN_STATIONS, GTFS_STATE_MAX_BYTES } from "../worker/src/gtfs.js";
 import { SCHEDULE } from "../worker/src/schedule.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -645,6 +645,195 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
     "Failed sync records try_at for 6h backoff"
   );
   assert.equal(run4.nb[0].train, "599");
+});
+
+test("caltrain-minimal-focus transform.js applies station, light theme, 24h clock, Celsius, custom weather_location, and terminal station", async () => {
+  const fixedIso = "2026-12-24T15:25:00Z"; // 7:25 AM PST Thu
+  const requestedUrls = [];
+  const mockFetch = async (url) => {
+    const u = String(url);
+    requestedUrls.push(u);
+    if (u.includes("open-meteo.com")) {
+      return new Response(
+        JSON.stringify({
+          current: { temperature_2m: 12.4, weather_code: 0, is_day: 1 },
+          hourly: { temperature_2m: Array(24).fill(14) },
+          daily: {
+            temperature_2m_max: [16.2],
+            temperature_2m_min: [7.8],
+            precipitation_probability_max: [10],
+            sunset: ["2026-12-24T16:55"],
+            sunrise: ["2026-12-24T07:20", "2026-12-25T07:20"],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("stopCode=70171")) {
+      return new Response(
+        JSON.stringify({
+          ServiceDelivery: {
+            StopMonitoringDelivery: {
+              MonitoredStopVisit: [
+                {
+                  MonitoredVehicleJourney: {
+                    LineRef: "Express",
+                    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: "507" },
+                    DestinationName: "San Francisco",
+                    MonitoredCall: {
+                      AimedDepartureTime: "2026-12-24T15:38:00Z",
+                      ExpectedDepartureTime: "2026-12-24T15:38:00Z",
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("stopCode=70172")) {
+      return new Response(
+        JSON.stringify({ ServiceDelivery: { StopMonitoringDelivery: { MonitoredStopVisit: [] } } }),
+        { status: 200 }
+      );
+    }
+    if (u.includes("servicealerts")) {
+      return new Response(
+        JSON.stringify({
+          Entities: [
+            {
+              Id: "svl_only",
+              Alert: {
+                InformedEntities: [{ AgencyId: "CT", StopId: "70221" }],
+                Effect: 1,
+                HeaderText: {
+                  Translations: [{ Text: "Sunnyvale platform closed", language: "en" }],
+                },
+              },
+            },
+            {
+              Id: "pa_alert",
+              Alert: {
+                InformedEntities: [{ AgencyId: "CT", StopId: "70171" }],
+                Effect: 3,
+                HeaderText: {
+                  Translations: [{ Text: "Delays up to 15 min near Palo Alto.", Language: "en" }],
+                },
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response("offline", { status: 503 });
+  };
+
+  const ctx = loadTransformSandbox("caltrain-minimal-focus/src/transform.js", mockFetch, {
+    fixedIso,
+  });
+  const out = JSON.parse(
+    JSON.stringify(
+      await ctx.run({
+        trmnl: {
+          plugin_settings: {
+            custom_fields_values: {
+              station: "palo_alto",
+              theme: "light",
+              time_format: "24h",
+              temp_unit: "celsius",
+              weather_location: "37.7749, -122.4194",
+              api_key: "test-key",
+            },
+          },
+        },
+      })
+    )
+  );
+
+  assert.equal(out.station, "Palo Alto");
+  assert.equal(out.zone, "Zone 3");
+  assert.equal(out.theme, "light");
+  assert.equal(out.source, "live");
+  assert.equal(out.status_label, "Live · 07:25");
+  assert.equal(out.nb[0].dep, "07:38");
+  assert.equal(out.nb[0].mer, "");
+  assert.equal(out.nb[0].dep_short, "07:38");
+  assert.equal(out.wx.now, "12°");
+  assert.equal(out.wx.sun_line, "Sunset 16:55");
+  assert.equal(out.alert.active, true);
+  assert.match(out.alert.text, /Palo Alto/);
+
+  const wxUrl = requestedUrls.find((u) => u.includes("open-meteo.com"));
+  assert.match(wxUrl, /latitude=37\.7749&longitude=-122\.4194/);
+  assert.match(wxUrl, /temperature_unit=celsius/);
+  assert.match(wxUrl, /timezone=auto/);
+  assert.ok(requestedUrls.some((u) => u.includes("stopCode=70171")));
+  assert.ok(requestedUrls.some((u) => u.includes("stopCode=70172")));
+
+  // Terminal station San Francisco skips NB 511 fetch and never leaks Sunnyvale static fallback
+  const sfUrls = [];
+  const ctxSf = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url) => {
+      sfUrls.push(String(url));
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso }
+  );
+  const sfOut = JSON.parse(
+    JSON.stringify(
+      await ctxSf.run({
+        trmnl: {
+          plugin_settings: {
+            custom_fields_values: { station: "san_francisco", api_key: "test-key" },
+          },
+        },
+      })
+    )
+  );
+  assert.equal(sfOut.station, "San Francisco");
+  assert.equal(sfOut.zone, "Zone 1");
+  assert.ok(!sfUrls.some((u) => u.includes("stopCode=70011")), "SF terminal skips NB fetch");
+  assert.ok(
+    sfUrls.some((u) => u.includes("stopCode=70012")),
+    "SF terminal fetches SB"
+  );
+  assert.equal(sfOut.sb.length, 0, "Non-Sunnyvale cold offline must not leak Sunnyvale trains");
+});
+
+test("caltrain-minimal-focus settings.yml station options match CALTRAIN_STATIONS and Light Mode avoids yellow-on-white text", () => {
+  const yml = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/settings.yml"), "utf8");
+  for (const id of Object.keys(CALTRAIN_STATIONS)) {
+    assert.match(
+      yml,
+      new RegExp(`:\\s+${id}\\b`),
+      `settings.yml missing station option for "${id}"`
+    );
+  }
+  for (const field of [
+    "station",
+    "theme",
+    "time_format",
+    "weather_location",
+    "temp_unit",
+    "api_key",
+  ]) {
+    assert.match(
+      yml,
+      new RegExp(`keyname:\\s+${field}\\b`),
+      `settings.yml missing custom_field "${field}"`
+    );
+  }
+
+  const liquid = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/full.liquid"), "utf8");
+  assert.match(
+    liquid,
+    /\.mf-root--light\s+\.mf-yel\s*\{[^}]*background:\s*#FFFF00[^}]*color:\s*#000000/i,
+    "Light mode .mf-yel must render black text on yellow background (never yellow text on white)"
+  );
 });
 
 test("All Liquid full.liquid templates have balanced tags, strict 4-ink BWRY hex palette, and no bare red text", () => {

@@ -4,16 +4,84 @@ no_screen_padding: 'yes'
 dark_mode: 'no'
 static_data: '{}'
 polling_verb: get
-framework_version: latest
+framework_version: '3.4.8'
 polling_url: ''
 polling_headers: ''
 serverless_language: node
-name: Sunnyvale Caltrain
-description: Caltrain Minimal Focus + Sunnyvale weather for TRMNL OG (BWRY)
+name: Caltrain
+description: Live Caltrain departures, service alerts, and local weather for TRMNL OG (BWRY)
 refresh_interval: 10
 custom_fields:
+  - keyname: station
+    field_type: select
+    name: Caltrain Station
+    description: Station to display live departures, GTFS backup schedule, and service alerts for.
+    default: sunnyvale
+    options:
+      - San Francisco (Zone 1): san_francisco
+      - 22nd Street (Zone 1): 22nd_street
+      - Bayshore (Zone 1): bayshore
+      - South San Francisco (Zone 1): south_sf
+      - San Bruno (Zone 1): san_bruno
+      - Millbrae (Zone 2): millbrae
+      - Broadway (Zone 2): broadway
+      - Burlingame (Zone 2): burlingame
+      - San Mateo (Zone 2): san_mateo
+      - Hayward Park (Zone 2): hayward_park
+      - Hillsdale (Zone 2): hillsdale
+      - Belmont (Zone 2): belmont
+      - San Carlos (Zone 2): san_carlos
+      - Redwood City (Zone 2): redwood_city
+      - Menlo Park (Zone 3): menlo_park
+      - Palo Alto (Zone 3): palo_alto
+      - California Avenue (Zone 3): california_ave
+      - San Antonio (Zone 3): san_antonio
+      - Mountain View (Zone 3): mountain_view
+      - Sunnyvale (Zone 3): sunnyvale
+      - Lawrence (Zone 4): lawrence
+      - Santa Clara (Zone 4): santa_clara
+      - College Park (Zone 4): college_park
+      - San Jose Diridon (Zone 4): sj_diridon
+      - Tamien (Zone 4): tamien
+      - Capitol (Zone 5): capitol
+      - Blossom Hill (Zone 5): blossom_hill
+      - Morgan Hill (Zone 6): morgan_hill
+      - San Martin (Zone 6): san_martin
+      - Gilroy (Zone 6): gilroy
+  - keyname: theme
+    field_type: select
+    name: Display Theme
+    description: Purpose-tuned 4-ink BWRY palette (keep native TRMNL Dark Mode set to No).
+    default: dark
+    options:
+      - Dark (Matte Black): dark
+      - Light (Paper White): light
+  - keyname: time_format
+    field_type: select
+    name: Clock Format
+    description: Departure and status bar time format.
+    default: 12h
+    options:
+      - 12-hour (7:32 AM): 12h
+      - 24-hour (19:32): 24h
+  - keyname: weather_location
+    field_type: lat_lon
+    name: Weather Location
+    description: Leave blank to follow your selected Caltrain station, or search any city/ZIP or enter lat,lon.
+    optional: true
+    group: Weather
+  - keyname: temp_unit
+    field_type: select
+    name: Temperature Unit
+    description: Temperature scale for current reading and daily forecast.
+    default: fahrenheit
+    options:
+      - Fahrenheit (°F): fahrenheit
+      - Celsius (°C): celsius
+    group: Weather
   - keyname: api_key
     field_type: password
     name: 511 SF Bay API Key
     description: Optional free token from 511.org/open-data/token. Leave blank for offline schedule fallback.
     optional: true
+    group: Live Data

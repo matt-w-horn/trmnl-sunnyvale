@@ -5,6 +5,283 @@ export const GTFS_STATE_MAX_BYTES = 7500;
 export const GTFS_REFRESH_SEC = 7 * 86400;
 export const GTFS_RETRY_BACKOFF_SEC = 6 * 3600;
 
+export const DEFAULT_STATION_ID = "sunnyvale";
+
+// Official Caltrain stations (from Caltrain GTFS stops.txt), north to south.
+export const CALTRAIN_STATIONS = {
+  san_francisco: {
+    name: "San Francisco",
+    zone: "Zone 1",
+    nb: "70011",
+    sb: "70012",
+    lat: 37.7764,
+    lon: -122.395,
+  },
+  "22nd_street": {
+    name: "22nd Street",
+    zone: "Zone 1",
+    nb: "70021",
+    sb: "70022",
+    lat: 37.7576,
+    lon: -122.3919,
+  },
+  bayshore: {
+    name: "Bayshore",
+    zone: "Zone 1",
+    nb: "70031",
+    sb: "70032",
+    lat: 37.7095,
+    lon: -122.4016,
+  },
+  south_sf: {
+    name: "South San Francisco",
+    zone: "Zone 1",
+    nb: "70041",
+    sb: "70042",
+    lat: 37.6559,
+    lon: -122.405,
+  },
+  san_bruno: {
+    name: "San Bruno",
+    zone: "Zone 1",
+    nb: "70051",
+    sb: "70052",
+    lat: 37.6305,
+    lon: -122.4116,
+  },
+  millbrae: {
+    name: "Millbrae",
+    zone: "Zone 2",
+    nb: "70061",
+    sb: "70062",
+    lat: 37.5999,
+    lon: -122.3866,
+  },
+  broadway: {
+    name: "Broadway",
+    zone: "Zone 2",
+    nb: "70071",
+    sb: "70072",
+    lat: 37.5876,
+    lon: -122.3627,
+  },
+  burlingame: {
+    name: "Burlingame",
+    zone: "Zone 2",
+    nb: "70081",
+    sb: "70082",
+    lat: 37.5802,
+    lon: -122.3449,
+  },
+  san_mateo: {
+    name: "San Mateo",
+    zone: "Zone 2",
+    nb: "70091",
+    sb: "70092",
+    lat: 37.5681,
+    lon: -122.3239,
+  },
+  hayward_park: {
+    name: "Hayward Park",
+    zone: "Zone 2",
+    nb: "70101",
+    sb: "70102",
+    lat: 37.5529,
+    lon: -122.3093,
+  },
+  hillsdale: {
+    name: "Hillsdale",
+    zone: "Zone 2",
+    nb: "70111",
+    sb: "70112",
+    lat: 37.5426,
+    lon: -122.3015,
+  },
+  belmont: {
+    name: "Belmont",
+    zone: "Zone 2",
+    nb: "70121",
+    sb: "70122",
+    lat: 37.5209,
+    lon: -122.2757,
+  },
+  san_carlos: {
+    name: "San Carlos",
+    zone: "Zone 2",
+    nb: "70131",
+    sb: "70132",
+    lat: 37.508,
+    lon: -122.2601,
+  },
+  redwood_city: {
+    name: "Redwood City",
+    zone: "Zone 2",
+    nb: "70141",
+    sb: "70142",
+    lat: 37.4862,
+    lon: -122.2319,
+  },
+  menlo_park: {
+    name: "Menlo Park",
+    zone: "Zone 3",
+    nb: "70161",
+    sb: "70162",
+    lat: 37.4549,
+    lon: -122.1823,
+  },
+  palo_alto: {
+    name: "Palo Alto",
+    zone: "Zone 3",
+    nb: "70171",
+    sb: "70172",
+    lat: 37.4435,
+    lon: -122.1646,
+  },
+  california_ave: {
+    name: "California Avenue",
+    zone: "Zone 3",
+    nb: "70191",
+    sb: "70192",
+    lat: 37.4294,
+    lon: -122.1419,
+  },
+  san_antonio: {
+    name: "San Antonio",
+    zone: "Zone 3",
+    nb: "70201",
+    sb: "70202",
+    lat: 37.4073,
+    lon: -122.107,
+  },
+  mountain_view: {
+    name: "Mountain View",
+    zone: "Zone 3",
+    nb: "70211",
+    sb: "70212",
+    lat: 37.3945,
+    lon: -122.076,
+  },
+  sunnyvale: {
+    name: "Sunnyvale",
+    zone: "Zone 3",
+    nb: "70221",
+    sb: "70222",
+    lat: 37.3789,
+    lon: -122.0314,
+  },
+  lawrence: {
+    name: "Lawrence",
+    zone: "Zone 4",
+    nb: "70231",
+    sb: "70232",
+    lat: 37.3706,
+    lon: -121.9971,
+  },
+  santa_clara: {
+    name: "Santa Clara",
+    zone: "Zone 4",
+    nb: "70241",
+    sb: "70242",
+    lat: 37.3532,
+    lon: -121.9361,
+  },
+  college_park: {
+    name: "College Park",
+    zone: "Zone 4",
+    nb: "70251",
+    sb: "70252",
+    lat: 37.3424,
+    lon: -121.9146,
+  },
+  sj_diridon: {
+    name: "San Jose Diridon",
+    zone: "Zone 4",
+    nb: "70261",
+    sb: "70262",
+    lat: 37.3292,
+    lon: -121.903,
+  },
+  tamien: {
+    name: "Tamien",
+    zone: "Zone 4",
+    nb: "70271",
+    sb: "70272",
+    lat: 37.3117,
+    lon: -121.8837,
+  },
+  capitol: {
+    name: "Capitol",
+    zone: "Zone 5",
+    nb: "70281",
+    sb: "70282",
+    lat: 37.2841,
+    lon: -121.842,
+  },
+  blossom_hill: {
+    name: "Blossom Hill",
+    zone: "Zone 5",
+    nb: "70291",
+    sb: "70292",
+    lat: 37.2524,
+    lon: -121.7976,
+  },
+  morgan_hill: {
+    name: "Morgan Hill",
+    zone: "Zone 6",
+    nb: "70301",
+    sb: "70302",
+    lat: 37.1294,
+    lon: -121.6502,
+  },
+  san_martin: {
+    name: "San Martin",
+    zone: "Zone 6",
+    nb: "70311",
+    sb: "70312",
+    lat: 37.0852,
+    lon: -121.61,
+  },
+  gilroy: {
+    name: "Gilroy",
+    zone: "Zone 6",
+    nb: "70321",
+    sb: "70322",
+    lat: 37.0035,
+    lon: -121.5661,
+  },
+};
+
+export function resolveStation(stationId) {
+  const key = String(stationId || "")
+    .trim()
+    .toLowerCase();
+  if (Object.hasOwn(CALTRAIN_STATIONS, key)) {
+    return { id: key, ...CALTRAIN_STATIONS[key] };
+  }
+  return { id: DEFAULT_STATION_ID, ...CALTRAIN_STATIONS[DEFAULT_STATION_ID] };
+}
+
+export function parseWeatherLocation(raw, station) {
+  const s = String(raw || "").trim();
+  const m = s.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (m) {
+    const lat = Number(m[1]);
+    const lon = Number(m[2]);
+    if (
+      Number.isFinite(lat) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      Number.isFinite(lon) &&
+      lon >= -180 &&
+      lon <= 180
+    ) {
+      return { lat, lon, custom: true, fallbackLabel: `${lat.toFixed(2)}, ${lon.toFixed(2)}` };
+    }
+  }
+  const st = station || resolveStation(DEFAULT_STATION_ID);
+  return { lat: st.lat, lon: st.lon, custom: false, fallbackLabel: `${st.name}, CA` };
+}
+
 const DEST_TO_CODE = { SF: "S", SJ: "J", Nonstop: "N", Tamien: "T", Gilroy: "G" };
 const CODE_TO_DEST = { S: "SF", J: "SJ", N: "Nonstop", T: "Tamien", G: "Gilroy" };
 const VALID_SVC_CODES = new Set(["E", "L", "C"]);
@@ -134,20 +411,20 @@ async function extractZipFiles(zipBytes, wantedNames) {
   return out;
 }
 
-function pickBestService(candidates, todayYmd, svlCounts) {
+function pickBestService(candidates, todayYmd, stopCounts) {
   if (candidates.length === 0) return null;
   const active = candidates.filter(
     (c) => (!c.start_date || c.start_date <= todayYmd) && (!c.end_date || todayYmd <= c.end_date)
   );
   const pool = active.length > 0 ? active : candidates;
   return pool.slice().sort((a, b) => {
-    const countDiff = (svlCounts.get(b.service_id) || 0) - (svlCounts.get(a.service_id) || 0);
+    const countDiff = (stopCounts.get(b.service_id) || 0) - (stopCounts.get(a.service_id) || 0);
     if (countDiff !== 0) return countDiff;
     return String(b.end_date || "").localeCompare(String(a.end_date || ""));
   })[0];
 }
 
-export function validateSchedule(sched) {
+export function validateSchedule(sched, stationId = DEFAULT_STATION_ID) {
   if (!sched || typeof sched !== "object") return false;
   if (!/^\d{8}$/.test(String(sched.feed_start || ""))) return false;
   if (!/^\d{8}$/.test(String(sched.feed_end || ""))) return false;
@@ -156,15 +433,18 @@ export function validateSchedule(sched) {
     if (!/^\d{8}$/.test(String(h))) return false;
   }
 
+  const isSunnyvale = stationId === DEFAULT_STATION_ID;
   const checks = [
-    { rows: sched.weekday?.nb, dir: "nb", min: 30, max: 120 },
-    { rows: sched.weekday?.sb, dir: "sb", min: 30, max: 120 },
-    { rows: sched.weekend?.nb, dir: "nb", min: 20, max: 100 },
-    { rows: sched.weekend?.sb, dir: "sb", min: 20, max: 100 },
+    { rows: sched.weekday?.nb, dir: "nb", min: isSunnyvale ? 30 : 0, max: 140 },
+    { rows: sched.weekday?.sb, dir: "sb", min: isSunnyvale ? 30 : 0, max: 140 },
+    { rows: sched.weekend?.nb, dir: "nb", min: isSunnyvale ? 20 : 0, max: 120 },
+    { rows: sched.weekend?.sb, dir: "sb", min: isSunnyvale ? 20 : 0, max: 120 },
   ];
 
+  let totalTrips = 0;
   for (const { rows, dir, min, max } of checks) {
     if (!Array.isArray(rows) || rows.length < min || rows.length > max) return false;
+    totalTrips += rows.length;
     let prevDep = -1;
     for (const row of rows) {
       if (!Array.isArray(row) || row.length !== 5) return false;
@@ -174,18 +454,23 @@ export function validateSchedule(sched) {
       if (typeof train !== "string" || !/^[A-Za-z0-9]{1,8}$/.test(train)) return false;
       if (!VALID_SVC_CODES.has(code)) return false;
       if (!Number.isInteger(dur)) return false;
-      if (dir === "nb" && (dur < 30 || dur > 95)) return false;
-      if (dir === "sb") {
-        const maxSbDur = dest === "Gilroy" ? 95 : 40;
-        if (dur < 6 || dur > maxSbDur) return false;
+      if (isSunnyvale) {
+        if (dir === "nb" && (dur < 30 || dur > 95)) return false;
+        if (dir === "sb") {
+          const maxSbDur = dest === "Gilroy" ? 95 : 40;
+          if (dur < 6 || dur > maxSbDur) return false;
+        }
+      } else if (dur < 2 || dur > 150) {
+        return false;
       }
       if (!Object.hasOwn(DEST_TO_CODE, dest)) return false;
     }
   }
-  return true;
+  return totalTrips >= 2;
 }
 
-export async function parseCaltrainGtfsZip(zipBytes, todayYmd) {
+export async function parseCaltrainGtfsZip(zipBytes, todayYmd, stationId = DEFAULT_STATION_ID) {
+  const station = resolveStation(stationId);
   const files = await extractZipFiles(zipBytes, [
     "feed_info.txt",
     "calendar.txt",
@@ -214,8 +499,8 @@ export async function parseCaltrainGtfsZip(zipBytes, todayYmd) {
     });
   }
 
-  // Scan stop_times.txt once: capture Sunnyvale stop + terminal stop per trip_id.
-  const svlStopByTrip = new Map();
+  // Scan stop_times.txt once: capture target station stop + terminal stop per trip_id.
+  const targetStopByTrip = new Map();
   const lastStopByTrip = new Map();
   const stopTimesClean =
     files["stop_times.txt"].charCodeAt(0) === 0xfeff
@@ -248,15 +533,15 @@ export async function parseCaltrainGtfsZip(zipBytes, todayYmd) {
     if (!prevLast || seq > prevLast.seq) {
       lastStopByTrip.set(tripId, { stopId, seq, arrMin });
     }
-    if (stopId === "70221" || stopId === "70222") {
-      svlStopByTrip.set(tripId, { dir: stopId === "70221" ? "nb" : "sb", seq, depMin });
+    if (stopId === station.nb || stopId === station.sb) {
+      targetStopByTrip.set(tripId, { dir: stopId === station.nb ? "nb" : "sb", seq, depMin });
     }
   }
 
-  const svlCounts = new Map();
-  for (const tripId of svlStopByTrip.keys()) {
+  const stopCounts = new Map();
+  for (const tripId of targetStopByTrip.keys()) {
     const sid = tripById.get(tripId).serviceId;
-    svlCounts.set(sid, (svlCounts.get(sid) || 0) + 1);
+    stopCounts.set(sid, (stopCounts.get(sid) || 0) + 1);
   }
 
   const calRows = parseCsv(files["calendar.txt"]);
@@ -280,8 +565,8 @@ export async function parseCaltrainGtfsZip(zipBytes, todayYmd) {
       c.friday === "0"
   );
 
-  const wkSvc = pickBestService(weekdayCands, todayYmd, svlCounts);
-  const weSvc = pickBestService(weekendCands, todayYmd, svlCounts);
+  const wkSvc = pickBestService(weekdayCands, todayYmd, stopCounts);
+  const weSvc = pickBestService(weekendCands, todayYmd, stopCounts);
   if (!wkSvc || !weSvc)
     throw new Error("GTFS calendar.txt missing regular weekday/weekend service");
 
@@ -313,7 +598,7 @@ export async function parseCaltrainGtfsZip(zipBytes, todayYmd) {
   }
   schedule.holidays = [...holidaySet].sort();
 
-  for (const [tripId, svl] of svlStopByTrip.entries()) {
+  for (const [tripId, stStop] of targetStopByTrip.entries()) {
     const trip = tripById.get(tripId);
     const kind =
       trip.serviceId === wkSvc.service_id
@@ -321,23 +606,25 @@ export async function parseCaltrainGtfsZip(zipBytes, todayYmd) {
         : trip.serviceId === weSvc.service_id
           ? "weekend"
           : null;
-    if (!kind || svl.depMin == null) continue;
+    if (!kind || stStop.depMin == null) continue;
 
     const last = lastStopByTrip.get(tripId);
     if (!last || last.arrMin == null) continue;
-    const dur = last.arrMin - svl.depMin;
+    // Skip terminal arrivals (where target station IS the final stop)
+    if (last.seq <= stStop.seq) continue;
+    const dur = last.arrMin - stStop.depMin;
     if (dur <= 0) continue;
 
     const code = routeToSvcCode(trip.routeName, trip.train);
-    let dest = svl.dir === "nb" ? "SF" : "SJ";
-    if (svl.dir === "sb") {
+    let dest = stStop.dir === "nb" ? "SF" : "SJ";
+    if (stStop.dir === "sb") {
       const hs = trip.headsign.toLowerCase();
       if (last.stopId === "70272" || hs.includes("tamien")) dest = "Tamien";
       else if (last.stopId === "70322" || hs.includes("gilroy")) dest = "Gilroy";
-      else if (last.stopId === "70262" && last.seq - svl.seq === 1) dest = "Nonstop";
+      else if (last.stopId === "70262" && last.seq - stStop.seq === 1) dest = "Nonstop";
     }
 
-    schedule[kind][svl.dir].push([svl.depMin, trip.train, code, dur, dest]);
+    schedule[kind][stStop.dir].push([stStop.depMin, trip.train, code, dur, dest]);
   }
 
   for (const kind of ["weekday", "weekend"]) {
@@ -346,7 +633,7 @@ export async function parseCaltrainGtfsZip(zipBytes, todayYmd) {
     }
   }
 
-  if (!validateSchedule(schedule)) {
+  if (!validateSchedule(schedule, station.id)) {
     throw new Error("Parsed GTFS schedule failed sanity validation");
   }
   return schedule;
@@ -359,7 +646,8 @@ function packRows(rows) {
 }
 
 function unpackRows(str) {
-  if (typeof str !== "string" || !str) return null;
+  if (typeof str !== "string") return null;
+  if (str === "") return [];
   const rows = [];
   for (const part of str.split(",")) {
     const [m, t, c, d, dc] = part.split(":");
@@ -371,9 +659,11 @@ function unpackRows(str) {
 }
 
 export function packScheduleState(schedule, meta = {}) {
-  if (!validateSchedule(schedule)) return null;
+  const stationId = resolveStation(meta.stationId).id;
+  if (!validateSchedule(schedule, stationId)) return null;
   const state = {
     v: 1,
+    st: stationId,
     ok_at: Math.floor(meta.ok_at || 0),
     try_at: Math.floor(meta.try_at || 0),
     etag: meta.etag || "",
@@ -392,8 +682,10 @@ export function packScheduleState(schedule, meta = {}) {
   return state;
 }
 
-export function unpackScheduleState(state) {
+export function unpackScheduleState(state, expectedStationId = DEFAULT_STATION_ID) {
   if (!state || typeof state !== "object" || state.v !== 1) return null;
+  const stId = state.st ? String(state.st) : DEFAULT_STATION_ID;
+  if (stId !== resolveStation(expectedStationId).id) return null;
   const wn = unpackRows(state.wn);
   const ws = unpackRows(state.ws);
   const en = unpackRows(state.en);
@@ -406,13 +698,17 @@ export function unpackScheduleState(state) {
     weekday: { nb: wn, sb: ws },
     weekend: { nb: en, sb: es },
   };
-  return validateSchedule(schedule) ? schedule : null;
+  return validateSchedule(schedule, stId) ? schedule : null;
 }
 
-export function shouldSyncGtfs(state, nowSec, todayYmd) {
+export function shouldSyncGtfs(state, nowSec, todayYmd, stationId = DEFAULT_STATION_ID) {
+  const stId = resolveStation(stationId).id;
+  const cachedStation = state?.st ? String(state.st) : DEFAULT_STATION_ID;
+  // Station changed -> sync immediately regardless of previous station's backoff/cache
+  if (state && cachedStation !== stId) return true;
   const tryAt = Number(state?.try_at || 0);
   if (tryAt > 0 && nowSec - tryAt < GTFS_RETRY_BACKOFF_SEC) return false;
-  const hasCached = Boolean(unpackScheduleState(state));
+  const hasCached = Boolean(unpackScheduleState(state, stId));
   if (!hasCached) return true;
   const okAt = Number(state?.ok_at || 0);
   if (nowSec - okAt >= GTFS_REFRESH_SEC) return true;
