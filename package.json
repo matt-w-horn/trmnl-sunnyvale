@@ -10,7 +10,7 @@
     "test:worker": "node --test worker/test/*.test.js",
     "test:repo": "node --test test/*.test.js",
     "test": "npm run test:worker && npm run test:repo",
-    "check": "biome check . && node --check worker/src/schedule.js worker/src/caltrain.js worker/src/index.js caltrain-minimal-focus/src/transform.js caltrain-mta-enamel/src/transform.js && npm test"
+    "check": "biome check . && node --check worker/src/schedule.js worker/src/gtfs.js worker/src/caltrain.js worker/src/index.js caltrain-minimal-focus/src/transform.js caltrain-mta-enamel/src/transform.js && npm test"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4"

@@ -60,10 +60,11 @@ Quiet black-face Braun desk outlook with tonight's reading, a minimal comfort/de
 ## Live 511 Sync, Weather, Outage Alerts & Post-Departure Refresh
 
 ### 1. Zero-Server TRMNL Serverless (`caltrain-minimal-focus/src/transform.js`)
-The active `caltrain-minimal-focus` plugin runs directly inside TRMNL's Node v20 Serverless runtime (`strategy: polling`, blank `polling_url`, `refresh_interval: 10`, optional password field `api_key`):
+The active `caltrain-minimal-focus` plugin runs directly inside TRMNL's Node v20 Serverless runtime (`strategy: polling`, `refresh_interval: 10`, optional password field `api_key`):
 - **Live mode (`source: "live"`):** Fetches 511 SF Bay `StopMonitoring` (`70221` NB, `70222` SB), 511 `servicealerts` (`agency=CT`), and free Open-Meteo Sunnyvale weather in parallel.
+- **Self-updating GTFS cache (`trmnl_state`):** Once every 7 days (or when `today >= feed_end`), downloads Caltrain's public GTFS zip (`caltrain-ca-us.zip`, 173 KB) using `If-None-Match` (`ETag`) and Node 20's built-in `DecompressionStream("deflate-raw")`, validates active regular weekday/weekend services and physical travel-time bounds, and persists the packed Sunnyvale timetable (~2.8 KB vs TRMNL's 8 KB `trmnl_state` cap) indefinitely inside TRMNL. On any fetch or validation error, the prior validated `trmnl_state` is preserved unchanged with a 6-hour retry backoff.
 - **Caltrain outage & disruption alerts:** Filters out unrelated station elevator/accessibility alerts and raises a red white-rimmed **`SERVICE SUSPENDED`** / **`SERVICE ALERT`** header badge + yellow notice strip when Caltrain reports a corridor/Sunnyvale suspension, major disruption, or all-canceled trips.
-- **Offline schedule fallback (`source: "schedule"`):** On blank `api_key`, timeout, or 511 error, renders Sunnyvale's embedded 2026–2027 GTFS schedule (weekday, weekend, holidays, post-midnight) with a solid yellow **`OFFLINE · SCHED`** header badge.
+- **Offline schedule fallback (`source: "schedule"`):** On blank `api_key`, timeout, or 511 error, renders Sunnyvale's cached GTFS schedule (falling back to the compiled-in `SCHEDULE` + multi-year recurring holiday rules on cold start) with a solid yellow **`OFFLINE · SCHED`** header badge.
 
 ### 2. Optional Cloudflare Worker for Post-Departure Refresh (`worker/`)
 For post-departure refresh timing (~76 weekday / ~66 weekend refreshes/day vs 144/day at fixed 10m polling):
@@ -82,13 +83,13 @@ env -C worker npx wrangler deploy
 
 ## Quality Checks, Linting, Formatting & CI
 
-Root [`package.json`](package.json) runs [Biome](biome.json) (lint + format), `node --check`, all `worker/` unit/integration tests, and [`test/repo.test.js`](test/repo.test.js) (GTFS schedule parity across `transform.js` and `worker/`, Liquid tag balance, strict 4-ink BWRY hex enforcement, and `settings.yml` invariants). GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `npm run check` on Node 20 and 22 for every push and PR.
+Root [`package.json`](package.json) runs [Biome](biome.json) (lint + format), `node --check`, all `worker/` unit/integration tests (multi-year recurring holidays through 2035, DST/NYE rollovers, 576-tick 24-hour sweeps, hostile 511/alert/WMO inputs, zero-dependency GTFS zip parsing & corrupt-zip rejection, and `trmnl_state` cadence), and [`test/repo.test.js`](test/repo.test.js) (GTFS schedule & Worker↔Serverless parity, end-to-end `trmnl_state` lifecycle, Liquid field/tag/icon coverage, strict 4-ink BWRY hex & no-red-text enforcement, and `settings.yml` invariants). GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `npm run check` on Node 20 and 22 for every push and PR.
 
 ```bash
 npm install
 npm run check                                   # lint + format check + syntax + all tests
 npm run format                                  # auto-format & auto-fix with Biome
-API_511_KEY="<your-511-token>" npm test         # include live 511 + Open-Meteo integration test
+API_511_KEY="<your-511-token>" npm test         # include live 511, Open-Meteo & Trillium GTFS tests
 ```
 
 ## Local Preview Workflow (`trmnlp` via Docker)

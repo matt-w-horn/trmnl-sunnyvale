@@ -30,18 +30,19 @@ const PACIFIC_FMT = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
 });
 
-// Pre-index train metadata from GTFS schedule so live 511 predictions inherit exact duration & terminal info.
-const TRAIN_META = (() => {
+function buildTrainMeta(schedule) {
   const map = new Map();
   for (const kind of ["weekday", "weekend"]) {
     for (const dir of ["nb", "sb"]) {
-      for (const [dep, train, code, dur, dest] of SCHEDULE[kind][dir]) {
+      for (const [dep, train, code, dur, dest] of schedule[kind][dir]) {
         map.set(`${dir}:${train}`, { dep, code, dur, dest });
       }
     }
   }
   return map;
-})();
+}
+
+const DEFAULT_TRAIN_META = buildTrainMeta(SCHEDULE);
 
 export function stripBom(text) {
   if (typeof text !== "string") return "";
@@ -80,9 +81,9 @@ export function isCaltrainHoliday(month, day, weekday) {
   return false;
 }
 
-export function isWeekendSchedule(parts) {
+export function isWeekendSchedule(parts, schedule = SCHEDULE) {
   if (parts.weekday === "Sat" || parts.weekday === "Sun") return true;
-  if (SCHEDULE.holidays.includes(parts.yyyymmdd)) return true;
+  if (schedule.holidays.includes(parts.yyyymmdd)) return true;
   return isCaltrainHoliday(parts.month, parts.day, parts.weekday);
 }
 
@@ -201,7 +202,7 @@ function buildDetailStrings({ direction, svc, train, dur, arrMin, dest, delay, c
   };
 }
 
-export function parseStopMonitoring(rawText, direction, nowMs) {
+export function parseStopMonitoring(rawText, direction, nowMs, trainMeta = DEFAULT_TRAIN_META) {
   const clean = stripBom(rawText).trim();
   if (!clean) throw new Error("Empty 511 response");
   const json = JSON.parse(clean);
@@ -252,7 +253,7 @@ export function parseStopMonitoring(rawText, direction, nowMs) {
     seen.add(dedupKey);
 
     const svc = classifyService(mvj.LineRef || mvj.PublishedLineName, train);
-    const meta = TRAIN_META.get(`${direction}:${train}`);
+    const meta = trainMeta.get(`${direction}:${train}`);
     const depParts = getPacificParts(new Date(depMs));
     const depMinOfDay = depParts.minOfDay;
     const tp = timeParts12(depMinOfDay);
@@ -493,7 +494,13 @@ export function parseOpenMeteo(rawText, nowParts) {
   };
 }
 
-export function getScheduledDepartures(direction, nowDate, count = 4, excludeTrains = new Set()) {
+export function getScheduledDepartures(
+  direction,
+  nowDate,
+  count = 4,
+  excludeTrains = new Set(),
+  schedule = SCHEDULE
+) {
   const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
   const nowParts = getPacificParts(now);
   const nowMs = now.getTime();
@@ -503,9 +510,9 @@ export function getScheduledDepartures(direction, nowDate, count = 4, excludeTra
   for (const dayOffset of [-1, 0, 1]) {
     const refDate = new Date(nowMs + dayOffset * 86_400_000);
     const refParts = getPacificParts(refDate);
-    const table = isWeekendSchedule(refParts)
-      ? SCHEDULE.weekend[direction]
-      : SCHEDULE.weekday[direction];
+    const table = isWeekendSchedule(refParts, schedule)
+      ? schedule.weekend[direction]
+      : schedule.weekday[direction];
 
     for (const [depMin, train, code, dur, dest] of table) {
       const deltaMin = dayOffset * 1440 + depMin - nowParts.minOfDay;
@@ -651,16 +658,16 @@ export function computeNextRefreshSeconds(
  * or during the morning wake-up window (30m before first train), avoiding unnecessary
  * overnight refreshes while keeping updates aligned to actual train departures.
  */
-export function shouldPushWebhook(nowDate, { windowMin = 5 } = {}) {
+export function shouldPushWebhook(nowDate, { windowMin = 5, schedule = SCHEDULE } = {}) {
   const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
   const parts = getPacificParts(now);
-  const tableKey = isWeekendSchedule(parts) ? "weekend" : "weekday";
-  const allMins = [...SCHEDULE[tableKey].nb, ...SCHEDULE[tableKey].sb].map((r) => r[0]);
+  const tableKey = isWeekendSchedule(parts, schedule) ? "weekend" : "weekday";
+  const allMins = [...schedule[tableKey].nb, ...schedule[tableKey].sb].map((r) => r[0]);
 
   // Also check yesterday's post-midnight departures (>= 1440) when clock is 00:00-01:30.
   const prevParts = getPacificParts(new Date(now.getTime() - 86_400_000));
-  const prevKey = isWeekendSchedule(prevParts) ? "weekend" : "weekday";
-  const prevOvernight = [...SCHEDULE[prevKey].nb, ...SCHEDULE[prevKey].sb]
+  const prevKey = isWeekendSchedule(prevParts, schedule) ? "weekend" : "weekday";
+  const prevOvernight = [...schedule[prevKey].nb, ...schedule[prevKey].sb]
     .map((r) => r[0])
     .filter((m) => m >= 1440)
     .map((m) => m - 1440);
@@ -679,9 +686,9 @@ export function shouldPushWebhook(nowDate, { windowMin = 5 } = {}) {
   });
 }
 
-export function getCadenceFooter(nowDate) {
+export function getCadenceFooter(nowDate, schedule = SCHEDULE) {
   const parts = getPacificParts(nowDate);
-  if (isWeekendSchedule(parts)) {
+  if (isWeekendSchedule(parts, schedule)) {
     return "Weekend hourly  NB :01 :31 · SB :29 :59";
   }
   const h = parts.hour;
@@ -720,10 +727,12 @@ export async function buildBoardPayload({
   timeoutMs = 4000,
   forceFallback = false,
   includeWeather = true,
+  schedule = SCHEDULE,
 } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
   const nowParts = getPacificParts(nowDate);
+  const trainMeta = schedule === SCHEDULE ? DEFAULT_TRAIN_META : buildTrainMeta(schedule);
 
   let nbLive = null;
   let sbLive = null;
@@ -786,10 +795,10 @@ export async function buildBoardPayload({
     const kind = jobs[idx].kind;
     try {
       if (kind === "nb") {
-        nbLive = parseStopMonitoring(res.value, "nb", nowMs);
+        nbLive = parseStopMonitoring(res.value, "nb", nowMs, trainMeta);
         if (nbLive.length > 0) liveOkCount += 1;
       } else if (kind === "sb") {
-        sbLive = parseStopMonitoring(res.value, "sb", nowMs);
+        sbLive = parseStopMonitoring(res.value, "sb", nowMs, trainMeta);
         if (sbLive.length > 0) liveOkCount += 1;
       } else if (kind === "alerts") {
         alert = parseServiceAlerts(res.value, nowMs);
@@ -815,7 +824,7 @@ export async function buildBoardPayload({
     const base = Array.isArray(liveRows) ? liveRows.slice(0, 4) : [];
     if (base.length >= 4) return base;
     const exclude = new Set(base.map((r) => r.train));
-    const fill = getScheduledDepartures(direction, nowDate, 4, exclude);
+    const fill = getScheduledDepartures(direction, nowDate, 4, exclude, schedule);
     const merged = [...base];
     const lastLiveMs = base.length > 0 ? base[base.length - 1].epoch_ms : nowMs - 60_000;
     for (const item of fill) {
@@ -844,7 +853,7 @@ export async function buildBoardPayload({
     source,
     as_of: asOf,
     status_label: source === "live" ? `Live · ${asOf}` : `OFFLINE · SCHED ${asOf}`,
-    cadence_footer: getCadenceFooter(nowDate),
+    cadence_footer: getCadenceFooter(nowDate, schedule),
     next_refresh_seconds: nextRefreshSeconds,
     alert,
     wx,

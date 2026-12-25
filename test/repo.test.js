@@ -4,7 +4,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { deflateRawSync } from "node:zlib";
 import { buildBoardPayload } from "../worker/src/caltrain.js";
+import { GTFS_STATE_MAX_BYTES } from "../worker/src/gtfs.js";
 import { SCHEDULE } from "../worker/src/schedule.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,6 +37,13 @@ function loadTransformSandbox(relPath, fetchMock, { fixedIso = null } = {}) {
   const ctx = {
     fetch: fetchMock,
     AbortController,
+    Blob,
+    DataView,
+    DecompressionStream,
+    Response,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
     setTimeout,
     clearTimeout,
     Intl,
@@ -46,6 +55,7 @@ function loadTransformSandbox(relPath, fetchMock, { fixedIso = null } = {}) {
     Number,
     String,
     Array,
+    Object,
     Error,
     Promise,
     encodeURIComponent,
@@ -412,6 +422,229 @@ test("Archival caltrain-mta-enamel transform.js executes live mocked and offline
   assert.equal(live.nb[0].train, "507");
   assert.equal(live.nb.length, 4);
   assert.equal(live.sb.length, 4);
+});
+
+test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, warm cache, 304 ETag, corrupt rollback, and pre-polled weather", async () => {
+  const makeZip = (fileMap) => {
+    const localParts = [];
+    const cdParts = [];
+    let offset = 0;
+    for (const [name, content] of Object.entries(fileMap)) {
+      const nameBuf = Buffer.from(name, "utf8");
+      const rawBuf = Buffer.from(content, "utf8");
+      const compBuf = deflateRawSync(rawBuf);
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0);
+      lh.writeUInt16LE(20, 4);
+      lh.writeUInt16LE(8, 8);
+      lh.writeUInt32LE(compBuf.length, 18);
+      lh.writeUInt32LE(rawBuf.length, 22);
+      lh.writeUInt16LE(nameBuf.length, 26);
+      localParts.push(lh, nameBuf, compBuf);
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0);
+      ch.writeUInt16LE(20, 4);
+      ch.writeUInt16LE(20, 6);
+      ch.writeUInt16LE(8, 10);
+      ch.writeUInt32LE(compBuf.length, 20);
+      ch.writeUInt32LE(rawBuf.length, 24);
+      ch.writeUInt16LE(nameBuf.length, 28);
+      ch.writeUInt32LE(offset, 42);
+      cdParts.push(ch, nameBuf);
+      offset += 30 + nameBuf.length + compBuf.length;
+    }
+    const cdBuf = Buffer.concat(cdParts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(Object.keys(fileMap).length, 8);
+    eocd.writeUInt16LE(Object.keys(fileMap).length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return new Uint8Array(Buffer.concat([...localParts, cdBuf, eocd]));
+  };
+
+  // Build a future 2028 GTFS zip with a brand-new Express train "599" at 7:35 AM NB
+  const fmt = (m) =>
+    `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}:00`;
+  const trips = ["route_id,service_id,trip_id,trip_short_name,trip_headsign"];
+  const stopTimes = ["trip_id,arrival_time,departure_time,stop_id,stop_sequence"];
+  const pushTrip = (rid, sid, tid, tn, hs, stop, dep, dur, endStop) => {
+    trips.push(`${rid},${sid},${tid},${tn},${hs}`);
+    stopTimes.push(`${tid},${fmt(dep)},${fmt(dep)},${stop},1`);
+    stopTimes.push(`${tid},${fmt(dep + dur)},${fmt(dep + dur)},${endStop},3`);
+  };
+  for (let i = 0; i < 34; i++) {
+    const dep = i === 5 ? 455 : 300 + i * 30;
+    const tn = i === 5 ? "599" : String(101 + i * 2);
+    pushTrip(
+      i === 5 ? "re" : "rl",
+      "wk28",
+      `wn${i}`,
+      tn,
+      "San Francisco",
+      "70221",
+      dep,
+      50,
+      "70011"
+    );
+    pushTrip(
+      "rl",
+      "wk28",
+      `ws${i}`,
+      String(102 + i * 2),
+      "San Jose Diridon",
+      "70222",
+      360 + i * 30,
+      14,
+      "70262"
+    );
+  }
+  for (let i = 0; i < 22; i++) {
+    pushTrip(
+      "rw",
+      "we28",
+      `en${i}`,
+      String(601 + i * 2),
+      "San Francisco",
+      "70221",
+      430 + i * 30,
+      65,
+      "70011"
+    );
+    pushTrip(
+      "rw",
+      "we28",
+      `es${i}`,
+      String(602 + i * 2),
+      "San Jose Diridon",
+      "70222",
+      540 + i * 30,
+      15,
+      "70262"
+    );
+  }
+  const gtfsZip2028 = makeZip({
+    "feed_info.txt": "feed_start_date,feed_end_date\n20280101,20290131\n",
+    "routes.txt": "route_id,route_short_name\nrl,Local Weekday\nrw,Local Weekend\nre,Express\n",
+    "calendar.txt": [
+      "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date",
+      "wk28,1,1,1,1,1,0,0,20280101,20290131",
+      "we28,0,0,0,0,0,1,1,20280101,20290131",
+    ].join("\n"),
+    "calendar_dates.txt": "service_id,date,exception_type\nwe28,20281225,1\n",
+    "trips.txt": trips.join("\n"),
+    "stop_times.txt": stopTimes.join("\n"),
+  });
+
+  // 1. Cold start: empty state -> fetches GTFS zip, caches packed trmnl_state (<7500B), serves new train 599
+  let gtfsCalls = 0;
+  let lastGtfsHeaders = null;
+  const ctxCold = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url, opts) => {
+      if (url.includes("caltrain-ca-us.zip")) {
+        gtfsCalls += 1;
+        lastGtfsHeaders = opts?.headers || {};
+        return new Response(gtfsZip2028, {
+          status: 200,
+          headers: { etag: '"v2028"', "last-modified": "Tue, 01 Feb 2028 12:00:00 GMT" },
+        });
+      }
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso: "2028-02-03T15:25:00Z" } // 7:25 AM PST Thu
+  );
+  const run1 = JSON.parse(JSON.stringify(await ctxCold.run({ trmnl: { state: {} } })));
+  assert.equal(gtfsCalls, 1);
+  assert.equal(run1.gtfs_cache, "synced");
+  assert.ok(run1.trmnl_state, "Expected trmnl_state to be returned");
+  assert.equal(run1.trmnl_state.etag, '"v2028"');
+  assert.ok(Buffer.byteLength(JSON.stringify(run1.trmnl_state), "utf8") < GTFS_STATE_MAX_BYTES);
+  assert.equal(run1.nb[0].train, "599", "Cold sync must immediately serve newly parsed train 599");
+  assert.equal(run1.nb[0].dep, "7:35");
+
+  // 2. Warm hit (+10 min) + pre-polled Open-Meteo input: zero GTFS fetch and zero Open-Meteo fetch
+  const fetchUrls = [];
+  const ctxWarm = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url) => {
+      fetchUrls.push(String(url));
+      return new Response("unexpected", { status: 500 });
+    },
+    { fixedIso: "2028-02-03T15:35:00Z" }
+  );
+  const prePolledWx = {
+    current: { temperature_2m: 58.2, weather_code: 0, is_day: 1 },
+    hourly: { temperature_2m: Array(24).fill(60) },
+    daily: {
+      temperature_2m_max: [66],
+      temperature_2m_min: [46],
+      precipitation_probability_max: [5],
+      sunset: ["2028-02-03T17:35"],
+      sunrise: ["2028-02-03T07:10", "2028-02-04T07:09"],
+    },
+    trmnl: { state: run1.trmnl_state },
+  };
+  const run2 = JSON.parse(JSON.stringify(await ctxWarm.run(prePolledWx)));
+  assert.deepEqual(
+    fetchUrls,
+    [],
+    "Warm cache + pre-polled Open-Meteo must make zero network calls"
+  );
+  assert.equal(run2.gtfs_cache, "warm");
+  assert.deepEqual(run2.trmnl_state, run1.trmnl_state);
+  assert.equal(run2.wx.ok, true);
+  assert.equal(run2.wx.now, "58°");
+  assert.equal(run2.nb[0].train, "599");
+
+  // 3. Weekly refresh (+8 days): sends If-None-Match, handles 304 Not Modified cleanly
+  gtfsCalls = 0;
+  lastGtfsHeaders = null;
+  const ctx304 = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url, opts) => {
+      if (url.includes("caltrain-ca-us.zip")) {
+        gtfsCalls += 1;
+        lastGtfsHeaders = opts?.headers || {};
+        return new Response(null, { status: 304 });
+      }
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso: "2028-02-11T15:25:00Z" }
+  );
+  const run3 = JSON.parse(JSON.stringify(await ctx304.run({ trmnl: { state: run2.trmnl_state } })));
+  assert.equal(gtfsCalls, 1);
+  assert.equal(run3.gtfs_cache, "304");
+  assert.equal(lastGtfsHeaders["If-None-Match"], '"v2028"');
+  assert.ok(run3.trmnl_state.ok_at > run2.trmnl_state.ok_at);
+  assert.equal(run3.nb[0].train, "599", "304 must preserve cached 2028 schedule");
+
+  // 4. Corrupt GTFS zip (+10 days): preserves prior known-good schedule and sets retry backoff
+  const ctxCorrupt = loadTransformSandbox(
+    "caltrain-minimal-focus/src/transform.js",
+    async (url) => {
+      if (url.includes("caltrain-ca-us.zip")) {
+        return new Response(new Uint8Array([0, 1, 2, 3, 4]), { status: 200 });
+      }
+      return new Response("offline", { status: 503 });
+    },
+    { fixedIso: "2028-02-21T15:25:00Z" }
+  );
+  const run4 = JSON.parse(
+    JSON.stringify(await ctxCorrupt.run({ trmnl: { state: run3.trmnl_state } }))
+  );
+  assert.equal(run4.gtfs_cache, "warm");
+  assert.equal(
+    run4.trmnl_state.wn,
+    run3.trmnl_state.wn,
+    "Corrupt zip must never overwrite cached state"
+  );
+  assert.equal(run4.trmnl_state.ok_at, run3.trmnl_state.ok_at);
+  assert.ok(
+    run4.trmnl_state.try_at > run3.trmnl_state.try_at,
+    "Failed sync records try_at for 6h backoff"
+  );
+  assert.equal(run4.nb[0].train, "599");
 });
 
 test("All Liquid full.liquid templates have balanced tags, strict 4-ink BWRY hex palette, and no bare red text", () => {

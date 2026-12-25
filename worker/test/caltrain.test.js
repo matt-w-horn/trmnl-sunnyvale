@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { deflateRawSync } from "node:zlib";
 import {
   buildBoardPayload,
   classifyService,
@@ -16,7 +17,198 @@ import {
   shouldPushWebhook,
   stripBom,
 } from "../src/caltrain.js";
+import {
+  CALTRAIN_GTFS_URL,
+  GTFS_REFRESH_SEC,
+  GTFS_RETRY_BACKOFF_SEC,
+  GTFS_STATE_MAX_BYTES,
+  packScheduleState,
+  parseCaltrainGtfsZip,
+  shouldSyncGtfs,
+  unpackScheduleState,
+  validateSchedule,
+} from "../src/gtfs.js";
 import worker from "../src/index.js";
+import { SCHEDULE } from "../src/schedule.js";
+
+function makeZipBytes(fileMap, { method = 8 } = {}) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+
+  for (const [name, content] of Object.entries(fileMap)) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const rawBuf = Buffer.from(content, "utf8");
+    const compBuf = method === 8 ? deflateRawSync(rawBuf) : rawBuf;
+
+    const localHdr = Buffer.alloc(30);
+    localHdr.writeUInt32LE(0x04034b50, 0);
+    localHdr.writeUInt16LE(20, 4);
+    localHdr.writeUInt16LE(method, 8);
+    localHdr.writeUInt32LE(compBuf.length, 18);
+    localHdr.writeUInt32LE(rawBuf.length, 22);
+    localHdr.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(localHdr, nameBuf, compBuf);
+
+    const cdHdr = Buffer.alloc(46);
+    cdHdr.writeUInt32LE(0x02014b50, 0);
+    cdHdr.writeUInt16LE(20, 4);
+    cdHdr.writeUInt16LE(20, 6);
+    cdHdr.writeUInt16LE(method, 10);
+    cdHdr.writeUInt32LE(compBuf.length, 20);
+    cdHdr.writeUInt32LE(rawBuf.length, 24);
+    cdHdr.writeUInt16LE(nameBuf.length, 28);
+    cdHdr.writeUInt32LE(offset, 42);
+    cdParts.push(cdHdr, nameBuf);
+
+    offset += 30 + nameBuf.length + compBuf.length;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(Object.keys(fileMap).length, 8);
+  eocd.writeUInt16LE(Object.keys(fileMap).length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return new Uint8Array(Buffer.concat([...localParts, cdBuf, eocd]));
+}
+
+function makeSyntheticGtfsFiles({
+  wkNbCount = 34,
+  wkSbCount = 34,
+  weNbCount = 24,
+  weSbCount = 24,
+  nbDur = 55,
+  sbDur = 14,
+  trainOffset = 0,
+} = {}) {
+  const routes = [
+    "route_id,route_short_name",
+    "r_loc,Local Weekday",
+    "r_we,Local Weekend",
+    "r_lim,Limited",
+    "r_exp,Express",
+  ].join("\n");
+
+  // Include expired, active, future, and 2-train special-event services to verify strict selection
+  const calendar = [
+    "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date",
+    "old_wk,1,1,1,1,1,0,0,20250101,20251231",
+    "act_wk,1,1,1,1,1,0,0,20260131,20270131",
+    "spec_wk,1,1,1,1,1,0,0,20260131,20270131",
+    "fut_wk,1,1,1,1,1,0,0,20270201,20280131",
+    "act_we,0,0,0,0,0,1,1,20260131,20270131",
+    "fut_we,0,0,0,0,0,1,1,20270201,20280131",
+  ].join("\n");
+
+  const calendarDates = [
+    "service_id,date,exception_type",
+    "act_we,20261225,1",
+    "act_we,20270101,1",
+    "act_wk,20261225,2",
+    "mod_wk,20261224,1",
+  ].join("\n");
+
+  const trips = ["route_id,service_id,trip_id,trip_short_name,trip_headsign"];
+  const stopTimes = ["trip_id,arrival_time,departure_time,stop_id,stop_sequence"];
+  const fmt = (m) =>
+    `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}:00`;
+
+  const addTrip = (routeId, sid, tid, train, headsign, svlStop, depMin, dur, destStop, nonstop) => {
+    trips.push(`${routeId},${sid},${tid},${train},${headsign}`);
+    stopTimes.push(`${tid},${fmt(depMin)},${fmt(depMin)},${svlStop},5`);
+    if (!nonstop) {
+      stopTimes.push(`${tid},${fmt(depMin + 4)},${fmt(depMin + 4)},70231,6`);
+    }
+    stopTimes.push(
+      `${tid},${fmt(depMin + dur)},${fmt(depMin + dur)},${destStop},${nonstop ? 6 : 7}`
+    );
+  };
+
+  for (let i = 0; i < wkNbCount; i++) {
+    const dep = 300 + i * 30;
+    const isExp = i % 6 === 2;
+    const isLim = i % 6 === 4;
+    const train = String((isExp ? 501 : isLim ? 401 : 101) + i * 2 + trainOffset);
+    addTrip(
+      isExp ? "r_exp" : isLim ? "r_lim" : "r_loc",
+      "act_wk",
+      `wk_nb_${i}`,
+      train,
+      "San Francisco",
+      "70221",
+      dep,
+      isExp ? 50 : nbDur,
+      "70011",
+      false
+    );
+  }
+  for (let i = 0; i < wkSbCount; i++) {
+    const dep = 360 + i * 30;
+    const isExp = i % 6 === 1;
+    const isTamien = !isExp && i % 2 === 1;
+    const train = String((isExp ? 502 : 102) + i * 2 + trainOffset);
+    addTrip(
+      isExp ? "r_exp" : "r_loc",
+      "act_wk",
+      `wk_sb_${i}`,
+      train,
+      isTamien ? "Tamien" : "San Jose Diridon",
+      "70222",
+      dep,
+      isExp ? 11 : isTamien ? 20 : sbDur,
+      isTamien ? "70272" : "70262",
+      isExp
+    );
+  }
+  // Tiny special-event weekday service (must lose to dominant act_wk)
+  addTrip("r_loc", "spec_wk", "sp_1", "901", "San Francisco", "70221", 600, 60, "70011", false);
+  // Future service (outside todayYmd=20261224, must be ignored)
+  addTrip("r_loc", "fut_wk", "fut_1", "999", "San Francisco", "70221", 600, 60, "70011", false);
+
+  for (let i = 0; i < weNbCount; i++) {
+    const dep = 430 + i * 30;
+    addTrip(
+      "r_we",
+      "act_we",
+      `we_nb_${i}`,
+      String(601 + i * 2 + trainOffset),
+      "San Francisco",
+      "70221",
+      dep,
+      65,
+      "70011",
+      false
+    );
+  }
+  for (let i = 0; i < weSbCount; i++) {
+    const dep = 540 + i * 30;
+    const isTamien = i % 2 === 0;
+    addTrip(
+      "r_we",
+      "act_we",
+      `we_sb_${i}`,
+      String(602 + i * 2 + trainOffset),
+      isTamien ? "Tamien" : "San Jose Diridon",
+      "70222",
+      dep,
+      isTamien ? 20 : 15,
+      isTamien ? "70272" : "70262",
+      false
+    );
+  }
+
+  return {
+    "feed_info.txt": "feed_start_date,feed_end_date\n20260131,20270131\n",
+    "routes.txt": routes,
+    "calendar.txt": calendar,
+    "calendar_dates.txt": calendarDates,
+    "trips.txt": trips.join("\n"),
+    "stop_times.txt": stopTimes.join("\n"),
+  };
+}
 
 function make511Payload(visits, { wrapSiri = false, addBom = true } = {}) {
   const delivery = {
@@ -1009,6 +1201,118 @@ test("Worker HTTP methods, /health secret isolation, and scheduled() cron webhoo
       ),
     /HTTP 500/
   );
+});
+
+test("Static SCHEDULE passes validateSchedule invariants and packs cleanly under 7500B", () => {
+  assert.equal(validateSchedule(SCHEDULE), true);
+  const packed = packScheduleState(SCHEDULE, {
+    ok_at: 1798171200,
+    try_at: 1798171200,
+    etag: '"abc123"',
+    lm: "Fri, 13 Nov 2026 15:38:26 GMT",
+  });
+  assert.ok(packed, "Expected packScheduleState to succeed");
+  const byteLen = Buffer.byteLength(JSON.stringify(packed), "utf8");
+  assert.ok(byteLen < GTFS_STATE_MAX_BYTES, `Packed state too large: ${byteLen}B`);
+  assert.deepEqual(unpackScheduleState(packed), SCHEDULE);
+});
+
+test("parseCaltrainGtfsZip handles DEFLATE + STORE zips, overlapping calendars, special-event filtering, and holidays", async () => {
+  const files = makeSyntheticGtfsFiles();
+
+  for (const method of [8, 0]) {
+    const zip = makeZipBytes(files, { method });
+    const parsed = await parseCaltrainGtfsZip(zip, "20261224");
+    assert.equal(validateSchedule(parsed), true);
+    assert.equal(parsed.weekday.nb.length, 34);
+    assert.equal(parsed.weekday.sb.length, 34);
+    assert.equal(parsed.weekend.nb.length, 24);
+    assert.equal(parsed.weekend.sb.length, 24);
+    // Special-event train 901 and future train 999 must NOT pollute weekday NB
+    assert.ok(!parsed.weekday.nb.some((r) => r[1] === "901" || r[1] === "999"));
+    // Nonstop express and Tamien destinations are classified accurately
+    assert.ok(parsed.weekday.sb.some((r) => r[2] === "E" && r[4] === "Nonstop"));
+    assert.ok(parsed.weekday.sb.some((r) => r[4] === "Tamien"));
+    // Only weekend service_id exception_type=1 dates become holidays (excludes mod_wk 20261224)
+    assert.deepEqual(parsed.holidays, ["20261225", "20270101"]);
+  }
+});
+
+test("parseCaltrainGtfsZip rejects corrupt, truncated, sparse, and physically impossible GTFS zips", async () => {
+  // 1. Too small / missing EOCD / random garbage
+  await assert.rejects(() => parseCaltrainGtfsZip(new Uint8Array([1, 2, 3]), "20261224"));
+  await assert.rejects(() => parseCaltrainGtfsZip(new Uint8Array(200), "20261224"));
+
+  // 2. Truncated valid zip
+  const goodZip = makeZipBytes(makeSyntheticGtfsFiles());
+  await assert.rejects(() =>
+    parseCaltrainGtfsZip(goodZip.subarray(0, Math.floor(goodZip.length / 2)), "20261224")
+  );
+
+  // 3. Missing required stop_times.txt
+  const { "stop_times.txt": _ignored, ...missingStopTimes } = makeSyntheticGtfsFiles();
+  await assert.rejects(() => parseCaltrainGtfsZip(makeZipBytes(missingStopTimes), "20261224"));
+
+  // 4. Too few weekday trips (< 30)
+  const sparse = makeSyntheticGtfsFiles({ wkNbCount: 10 });
+  await assert.rejects(() => parseCaltrainGtfsZip(makeZipBytes(sparse), "20261224"));
+
+  // 5. Physically impossible durations (NB 120m > 95m, SB 3m < 6m)
+  const badNbDur = makeSyntheticGtfsFiles({ nbDur: 120 });
+  await assert.rejects(() => parseCaltrainGtfsZip(makeZipBytes(badNbDur), "20261224"));
+  const badSbDur = makeSyntheticGtfsFiles({ sbDur: 3 });
+  await assert.rejects(() => parseCaltrainGtfsZip(makeZipBytes(badSbDur), "20261224"));
+
+  // 6. Corrupt / unknown packed state degrades cleanly to null
+  assert.equal(unpackScheduleState(null), null);
+  assert.equal(unpackScheduleState({ v: 99, wn: "bad" }), null);
+  assert.equal(unpackScheduleState({ v: 1, fs: "20260131", fe: "20270131", wn: "bad:data" }), null);
+});
+
+test("shouldSyncGtfs enforces cold sync, 6h failure backoff, 7d cadence, and feed_end expiry", () => {
+  const baseSec = 1_798_171_200;
+  const validState = packScheduleState(SCHEDULE, { ok_at: baseSec, try_at: baseSec });
+
+  // Cold start (empty state) triggers sync immediately
+  assert.equal(shouldSyncGtfs(null, baseSec, "20261224"), true);
+  assert.equal(shouldSyncGtfs({}, baseSec, "20261224"), true);
+
+  // Failed cold start respects 6h backoff, then retries after 6h
+  assert.equal(shouldSyncGtfs({ v: 1, try_at: baseSec }, baseSec + 3600, "20261224"), false);
+  assert.equal(
+    shouldSyncGtfs({ v: 1, try_at: baseSec }, baseSec + GTFS_RETRY_BACKOFF_SEC, "20261224"),
+    true
+  );
+
+  // Warm valid cache skips sync until 7 days pass
+  assert.equal(shouldSyncGtfs(validState, baseSec + 86400, "20261225"), false);
+  assert.equal(shouldSyncGtfs(validState, baseSec + GTFS_REFRESH_SEC, "20261231"), true);
+
+  // Expired feed (todayYmd >= feed_end) triggers sync once 6h backoff clears
+  assert.equal(shouldSyncGtfs(validState, baseSec + 3600, "20270131"), false);
+  assert.equal(shouldSyncGtfs(validState, baseSec + GTFS_RETRY_BACKOFF_SEC, "20270131"), true);
+});
+
+test("LIVE Trillium GTFS zip integration test (runs when API_511_KEY or LIVE_GTFS is set)", async (t) => {
+  if (!process.env.API_511_KEY && !process.env.LIVE_GTFS) {
+    t.skip("Set API_511_KEY or LIVE_GTFS=1 to run live Trillium GTFS integration test");
+    return;
+  }
+  const res = await fetch(CALTRAIN_GTFS_URL, {
+    headers: { "User-Agent": "caltrain-sunnyvale/1.0" },
+  });
+  assert.equal(res.status, 200);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const todayYmd = getPacificParts(new Date()).yyyymmdd;
+  const parsed = await parseCaltrainGtfsZip(bytes, todayYmd);
+  assert.equal(validateSchedule(parsed), true);
+  const packed = packScheduleState(parsed, {
+    ok_at: Math.floor(Date.now() / 1000),
+    try_at: Math.floor(Date.now() / 1000),
+    etag: res.headers.get("etag") || "",
+  });
+  assert.ok(packed);
+  assert.ok(Buffer.byteLength(JSON.stringify(packed), "utf8") < GTFS_STATE_MAX_BYTES);
 });
 
 test("LIVE 511 API integration test (runs when API_511_KEY env var is set)", async (t) => {
