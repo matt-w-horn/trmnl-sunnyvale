@@ -6,9 +6,12 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { deflateRawSync } from "node:zlib";
-import { buildBoardPayload } from "../worker/src/caltrain.js";
-import { CALTRAIN_STATIONS, GTFS_STATE_MAX_BYTES } from "../worker/src/gtfs.js";
-import { SCHEDULE } from "../worker/src/schedule.js";
+import { GtfsFeedConfig } from "../src/config/constants.js";
+import { SCHEDULE } from "../src/config/schedule.js";
+import { CALTRAIN_STATIONS } from "../src/config/stations.js";
+import { run as runSource } from "../src/trmnl/runner.js";
+
+const GTFS_STATE_MAX_BYTES = GtfsFeedConfig.STATE_MAX_BYTES;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ALLOWED_BWRY_HEX = new Set(["#000000", "#FFFFFF", "#FF0000", "#FFFF00"]);
@@ -63,7 +66,7 @@ function loadTransformSandbox(relPath, fetchMock, { fixedIso = null } = {}) {
   return ctx;
 }
 
-test("Embedded GTFS SCHEDULE in caltrain-minimal-focus/src/transform.js matches worker/src/schedule.js exactly", () => {
+test("Embedded GTFS SCHEDULE in caltrain-minimal-focus/src/transform.js matches src/config/schedule.js exactly", () => {
   for (const rel of ["caltrain-minimal-focus/src/transform.js"]) {
     const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
     const embedded = vm.runInNewContext(`${src}\n;SCHEDULE;`, {
@@ -80,7 +83,7 @@ test("Embedded GTFS SCHEDULE in caltrain-minimal-focus/src/transform.js matches 
     assert.deepEqual(
       JSON.parse(JSON.stringify(embedded)),
       SCHEDULE,
-      `${rel} SCHEDULE drifted from worker/src/schedule.js`
+      `${rel} SCHEDULE drifted from src/config/schedule.js`
     );
   }
 });
@@ -196,7 +199,7 @@ test("caltrain-minimal-focus transform.js survives total network failure without
   assert.equal(out.sb.length, 4);
 });
 
-test("Worker buildBoardPayload and Serverless transform.js produce identical outputs on identical inputs", async () => {
+test("Source src/trmnl/runner.js and bundled Serverless transform.js produce identical outputs on identical inputs", async () => {
   const fixedIso = "2026-12-24T15:25:00Z"; // 7:25 AM PST Thu
   const mockNb = `\uFEFF${JSON.stringify({
     ServiceDelivery: {
@@ -289,11 +292,19 @@ test("Worker buildBoardPayload and Serverless transform.js produce identical out
     return new Response("Not Found", { status: 404 });
   };
 
-  const workerOut = await buildBoardPayload({
-    apiKey: "parity-key",
-    now: new Date(fixedIso),
-    fetchImpl: mockFetch,
-  });
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = mockFetch;
+  let sourceOut;
+  try {
+    sourceOut = await runSource({
+      trmnl: {
+        system: { timestamp_utc: Math.floor(Date.parse(fixedIso) / 1000) },
+        plugin_settings: { custom_fields_values: { api_key: "parity-key" } },
+      },
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 
   const ctx = loadTransformSandbox("caltrain-minimal-focus/src/transform.js", mockFetch, {
     fixedIso,
@@ -306,12 +317,12 @@ test("Worker buildBoardPayload and Serverless transform.js produce identical out
     )
   );
 
-  assert.equal(serverlessOut.station, workerOut.station);
-  assert.equal(serverlessOut.zone, workerOut.zone);
-  assert.equal(serverlessOut.source, workerOut.source);
-  assert.equal(serverlessOut.status_label, workerOut.status_label);
-  assert.deepEqual(serverlessOut.alert, workerOut.alert);
-  assert.deepEqual(serverlessOut.wx, workerOut.wx);
+  assert.equal(serverlessOut.station, sourceOut.station);
+  assert.equal(serverlessOut.zone, sourceOut.zone);
+  assert.equal(serverlessOut.source, sourceOut.source);
+  assert.equal(serverlessOut.status_label, sourceOut.status_label);
+  assert.deepEqual(serverlessOut.alert, sourceOut.alert);
+  assert.deepEqual(serverlessOut.wx, sourceOut.wx);
 
   const pick = (rows) =>
     rows.map((r) => ({
@@ -329,8 +340,8 @@ test("Worker buildBoardPayload and Serverless transform.js produce identical out
       follow_arr: r.follow_arr,
       miss_line: r.miss_line,
     }));
-  assert.deepEqual(pick(serverlessOut.nb), pick(workerOut.nb));
-  assert.deepEqual(pick(serverlessOut.sb), pick(workerOut.sb));
+  assert.deepEqual(pick(serverlessOut.nb), pick(sourceOut.nb));
+  assert.deepEqual(pick(serverlessOut.sb), pick(sourceOut.sb));
   // Express 507 at 7:32 AM (50 min) -> Arrives 8:22 AM; next Local 111 delayed +6 min to 7:48 AM (64 min) -> Arrives 8:52 AM (+30 min)
   assert.equal(serverlessOut.nb[0].hero_sub, "Express 507 · 50 min");
   assert.equal(serverlessOut.nb[0].arr_line, "Arrives 8:22 AM");
@@ -1265,8 +1276,8 @@ test("TRMNL Recipe Publishing Checklist: all 5 templates (shared + 4 views), esc
   assert.match(yml, /^strategy:\s+polling\b/m);
   assert.match(yml, /^no_screen_padding:\s+['"]?yes['"]?/m);
   assert.match(yml, /^polling_url:\s+https:\/\/trmnl\.com\/custom_plugin_example_data\.json\b/m);
-  assert.match(yml, /^refresh_interval:\s+10\b/m);
-  assert.match(yml, /^refresh_interval_floor:\s+10\b/m);
+  assert.match(yml, /^refresh_interval:\s+5\b/m);
+  assert.match(yml, /^refresh_interval_floor:\s+5\b/m);
   assert.match(yml, /field_type:\s+author_bio\b/);
   assert.match(yml, /category:\s+travel,environment\b/);
   assert.match(yml, /github_url:\s+https:\/\/github\.com\//);

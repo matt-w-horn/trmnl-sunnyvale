@@ -10,8 +10,8 @@ polling_headers: ''
 serverless_language: node
 name: Caltrain
 description: Live Caltrain departures for all 30 stations, vertical route tracks, service alerts, and hourly weather sparkline for TRMNL OG, OG BWRY, and TRMNL X.
-refresh_interval: 10
-refresh_interval_floor: 10
+refresh_interval: 5
+refresh_interval_floor: 5
 custom_fields:
   - keyname: about
     field_type: author_bio

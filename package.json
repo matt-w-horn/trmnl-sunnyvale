@@ -7,12 +7,10 @@
     "lint": "biome lint .",
     "format": "biome check --write .",
     "format:check": "biome format .",
-    "test:worker": "node --test worker/test/*.test.js",
-    "test:repo": "node --test test/*.test.js",
-    "test": "npm run test:worker && npm run test:repo",
+    "test": "node --test test/*.test.js",
     "build:transform": "esbuild src/trmnl/runner.js --bundle --platform=neutral --target=node20 --format=iife --global-name=__trmnlEntry --minify --legal-comments=none --banner:js=\"// Generated from src/ via npm run build:transform — do not edit by hand.\" --footer:js=\"const SCHEDULE=__trmnlEntry.SCHEDULE;async function run(input){return __trmnlEntry.run(input);}\" --outfile=caltrain-minimal-focus/src/transform.js",
     "typecheck": "tsc --noEmit",
-    "check": "biome check . && npm run typecheck && node --check src/config/constants.js src/config/stations.js src/config/schedule.js src/gtfs/zip.js src/gtfs/parser.js src/gtfs/cache.js src/gtfs/sync.js src/board/clock.js src/board/alerts.js src/board/weather.js src/board/departures.js src/board/worker-board.js src/trmnl/runner.js worker/src/schedule.js worker/src/gtfs.js worker/src/caltrain.js worker/src/index.js caltrain-minimal-focus/src/transform.js && npm test"
+    "check": "biome check . && npm run typecheck && node --check src/config/constants.js src/config/stations.js src/config/schedule.js src/gtfs/zip.js src/gtfs/parser.js src/gtfs/cache.js src/gtfs/sync.js src/board/clock.js src/board/alerts.js src/board/weather.js src/board/departures.js src/trmnl/runner.js caltrain-minimal-focus/src/transform.js && npm test"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",

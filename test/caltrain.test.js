@@ -1,39 +1,120 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
+import { AlertEvaluator } from "../src/board/alerts.js";
+import { ClockFormatter, PACIFIC_CLOCK } from "../src/board/clock.js";
+import { BoardBuilder } from "../src/board/departures.js";
+import { WeatherFormatter } from "../src/board/weather.js";
+import { BoardLimits, GtfsFeedConfig, StationKey } from "../src/config/constants.js";
+import { SCHEDULE } from "../src/config/schedule.js";
 import {
-  buildBoardPayload,
-  classifyService,
-  computeNextRefreshSeconds,
-  formatTime12,
-  getPacificParts,
-  getScheduledDepartures,
-  isCaltrainHoliday,
-  isWeekendSchedule,
-  parseOpenMeteo,
-  parseServiceAlerts,
-  parseStopMonitoring,
-  shouldPushWebhook,
-  stripBom,
-} from "../src/caltrain.js";
-import {
-  CALTRAIN_GTFS_URL,
   CALTRAIN_STATIONS,
-  GTFS_REFRESH_SEC,
-  GTFS_RETRY_BACKOFF_SEC,
-  GTFS_STATE_MAX_BYTES,
-  packScheduleState,
-  parseCaltrainGtfsZip,
+  directionLabelsForStation,
   parseWeatherLocation,
   resolveStation,
   resolveWaypoints,
-  shouldSyncGtfs,
   stationTrackName,
-  unpackScheduleState,
-  validateSchedule,
-} from "../src/gtfs.js";
-import worker from "../src/index.js";
-import { SCHEDULE } from "../src/schedule.js";
+} from "../src/config/stations.js";
+import { ScheduleCache } from "../src/gtfs/cache.js";
+import { GtfsScheduleParser } from "../src/gtfs/parser.js";
+import { ZipArchive, inflateRawWithLimit } from "../src/gtfs/zip.js";
+import { run } from "../src/trmnl/runner.js";
+
+const CALTRAIN_GTFS_URL = GtfsFeedConfig.TRILLIUM_URL;
+const GTFS_REFRESH_SEC = GtfsFeedConfig.REFRESH_SEC;
+const GTFS_RETRY_BACKOFF_SEC = GtfsFeedConfig.RETRY_BACKOFF_SEC;
+const GTFS_STATE_MAX_BYTES = GtfsFeedConfig.STATE_MAX_BYTES;
+
+const DEFAULT_BOARD = new BoardBuilder({ schedule: SCHEDULE });
+const DEFAULT_ALERTS = new AlertEvaluator();
+
+const stripBom = ClockFormatter.stripBom;
+const classifyService = BoardBuilder.classifyService;
+const getPacificParts = (d) => PACIFIC_CLOCK.getParts(d);
+const isCaltrainHoliday = (m, d, w) => PACIFIC_CLOCK.isCaltrainHoliday(m, d, w);
+const isWeekendSchedule = (p, s = SCHEDULE) => PACIFIC_CLOCK.isWeekendSchedule(p, s);
+const formatTime12 = (m, ampm = false) => PACIFIC_CLOCK.formatTime12(m, ampm);
+const parseStopMonitoring = (raw, dir, nowMs, trainMeta) =>
+  (trainMeta ? new BoardBuilder({ trainMeta }) : DEFAULT_BOARD).parseStopMonitoring(
+    raw,
+    dir,
+    nowMs
+  );
+const parseServiceAlerts = (raw, nowMs = Date.now(), st = undefined) =>
+  (st ? new AlertEvaluator(st) : DEFAULT_ALERTS).parse(raw, nowMs);
+const parseOpenMeteo = (raw, parts, fallbackLabel = "Sunnyvale, CA", use24h = false) =>
+  new WeatherFormatter({ fallbackLabel, use24h }).parse(raw, parts);
+const getScheduledDepartures = (
+  dir,
+  nowDate,
+  count = BoardLimits.ROW_COUNT,
+  exclude = new Set(),
+  schedule = SCHEDULE
+) =>
+  (schedule === SCHEDULE ? DEFAULT_BOARD : new BoardBuilder({ schedule })).getScheduledDepartures(
+    dir,
+    nowDate,
+    count,
+    exclude
+  );
+const validateSchedule = (s, stId = StationKey.SUNNYVALE) =>
+  new GtfsScheduleParser(stId).validate(s);
+const parseCaltrainGtfsZip = (bytes, todayYmd, stId = StationKey.SUNNYVALE, wp = null) =>
+  new GtfsScheduleParser(stId, wp).parse(bytes, todayYmd);
+const packScheduleState = (s, meta = {}) =>
+  new ScheduleCache(meta.st || StationKey.SUNNYVALE, meta.waypoints || null).pack(s, meta);
+const unpackScheduleState = (st, stId = StationKey.SUNNYVALE, wp = null) =>
+  new ScheduleCache(stId, wp).unpack(st);
+const shouldSyncGtfs = (st, nowSec, todayYmd, stId = StationKey.SUNNYVALE, wp = null) =>
+  new ScheduleCache(stId, wp).shouldSync(st, nowSec, todayYmd);
+
+async function buildBoardPayload({
+  apiKey = "",
+  now = new Date(),
+  fetchImpl,
+  forceFallback = false,
+  includeWeather = true,
+  stationId = StationKey.SUNNYVALE,
+  use24h = false,
+  minLeadMin,
+  weatherLocation = "",
+  tempUnit = "fahrenheit",
+} = {}) {
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const ts = Math.floor(nowDate.getTime() / 1000);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes("trilliumtransit.com") || u.includes("datafeeds")) {
+      return new Response("skip-gtfs", { status: 503 });
+    }
+    if (!includeWeather && u.includes("open-meteo.com")) {
+      return new Response("skip-wx", { status: 503 });
+    }
+    if (forceFallback) return new Response("fallback", { status: 503 });
+    if (fetchImpl) return fetchImpl(url, opts);
+    return new Response("offline", { status: 503 });
+  };
+  try {
+    return await run({
+      trmnl: {
+        system: { timestamp_utc: ts },
+        plugin_settings: {
+          custom_fields_values: {
+            station: stationId,
+            api_key: forceFallback ? "" : apiKey,
+            time_format: use24h ? "24h" : "12h",
+            temp_unit: tempUnit,
+            weather_location: weatherLocation,
+            ...(minLeadMin !== undefined ? { min_lead_min: String(minLeadMin) } : {}),
+          },
+        },
+      },
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
 
 function makeZipBytes(fileMap, { method = 8 } = {}) {
   const localParts = [];
@@ -392,7 +473,7 @@ test("Deep overnight gap (2:15 AM) wraps to morning schedule cleanly", async () 
 test("PDT summer timezone formats Pacific wall clock accurately", async () => {
   const summer = new Date("2026-07-15T14:25:00Z"); // 7:25 AM PDT
   const board = await buildBoardPayload({ apiKey: "", now: summer, includeWeather: false });
-  assert.equal(board.as_of, "7:25 AM");
+  assert.equal(board.status_label, "SCHED · 7:25 AM");
   assert.equal(board.nb[0].train, "507");
 });
 
@@ -599,89 +680,6 @@ test("parseOpenMeteo formats daytime Sunset, nighttime Sunrise, peak midday temp
   assert.equal(midday.sun_line, "Sunset 4:55 PM");
 });
 
-test("computeNextRefreshSeconds coalesces peak pairs, enforces 10m debounce, and sleeps overnight", () => {
-  const base = Date.parse("2026-12-24T07:25:00-08:00");
-
-  // 1. Single train 18m away -> wakes at 18m + 60s = 1140s
-  assert.equal(
-    computeNextRefreshSeconds(base, [{ epoch_ms: base + 18 * 60_000, canceled: false }], []),
-    18 * 60 + 60
-  );
-
-  // 2. Peak NB/SB pair at +17m (:42) and +18m (:43) -> coalesces to +18m + 60s = 1140s
-  assert.equal(
-    computeNextRefreshSeconds(
-      base,
-      [{ epoch_ms: base + 17 * 60_000, canceled: false }],
-      [{ epoch_ms: base + 18 * 60_000, canceled: false }]
-    ),
-    18 * 60 + 60
-  );
-
-  // 3. Train only 3m away -> respects 10m (600s) debounce floor
-  assert.equal(
-    computeNextRefreshSeconds(base, [{ epoch_ms: base + 3 * 60_000, canceled: false }], []),
-    600
-  );
-
-  // 4. Overnight gap (2:00 AM, first train 4:57 AM = 177m away) -> wakes 30m before (147m = 8820s)
-  const night = Date.parse("2026-12-24T02:00:00-08:00");
-  assert.equal(
-    computeNextRefreshSeconds(night, [{ epoch_ms: night + 177 * 60_000, canceled: false }], []),
-    147 * 60
-  );
-});
-
-test("shouldPushWebhook fires right after Sunnyvale departures and stays quiet overnight", () => {
-  // 7:43 AM weekday: 1 minute after NB 111 (7:42) departed -> true
-  assert.equal(shouldPushWebhook(new Date("2026-12-24T07:43:00-08:00")), true);
-  // 2:30 AM weekday: overnight quiet window -> false
-  assert.equal(shouldPushWebhook(new Date("2026-12-24T02:30:00-08:00")), false);
-  // 4:28 AM weekday: 30m before first train 101 (4:57) -> true
-  assert.equal(shouldPushWebhook(new Date("2026-12-24T04:28:00-08:00")), true);
-});
-
-test("Cloudflare Worker HTTP entrypoint routes /health, /caltrain?mode=schedule, /redirect, and rejects POST", async () => {
-  const healthRes = await worker.fetch(new Request("https://example.workers.dev/health"), {});
-  assert.equal(healthRes.status, 200);
-  const health = await healthRes.json();
-  assert.equal(health.ok, true);
-  assert.equal(health.has_api_key, false);
-
-  const schedRes = await worker.fetch(
-    new Request("https://example.workers.dev/caltrain?mode=schedule"),
-    { API_511_KEY: "unused-in-schedule-mode" }
-  );
-  assert.equal(schedRes.status, 200);
-  const sched = await schedRes.json();
-  assert.equal(sched.source, "schedule");
-  assert.equal(sched.nb.length, 4);
-  assert.equal(sched.sb.length, 4);
-  assert.ok(Number.isFinite(sched.next_refresh_seconds));
-
-  const unconfRedirect = await worker.fetch(
-    new Request("https://example.workers.dev/redirect?mode=schedule"),
-    {}
-  );
-  assert.equal(unconfRedirect.status, 501);
-
-  const okRedirect = await worker.fetch(
-    new Request("https://example.workers.dev/redirect?mode=schedule"),
-    { REDIRECT_IMAGE_URL: "https://cdn.example.com/sunnyvale.png" }
-  );
-  assert.equal(okRedirect.status, 200);
-  const redir = await okRedirect.json();
-  assert.equal(redir.image_url, "https://cdn.example.com/sunnyvale.png");
-  assert.match(redir.filename, /^sunnyvale-/);
-  assert.ok(redir.refresh_rate >= 600);
-
-  const postRes = await worker.fetch(
-    new Request("https://example.workers.dev/caltrain", { method: "POST" }),
-    {}
-  );
-  assert.equal(postRes.status, 405);
-});
-
 test("Multi-year recurring Caltrain holidays (2027-2035) trigger weekend schedule without manual updates", () => {
   const holidayDates = [
     "2027-01-01T12:00:00-08:00", // Fri New Year's Day 2027
@@ -743,12 +741,6 @@ test("DST spring-forward, fall-back, and New Year's Eve rollover keep valid sche
     });
     assert.equal(board.nb.length, 4, `NB length at ${iso}`);
     assert.equal(board.sb.length, 4, `SB length at ${iso}`);
-    assert.ok(
-      Number.isInteger(board.next_refresh_seconds) &&
-        board.next_refresh_seconds >= 600 &&
-        board.next_refresh_seconds <= 14400,
-      `Refresh out of bounds at ${iso}: ${board.next_refresh_seconds}`
-    );
   }
 
   // New Year's Eve 2026-12-31 23:45 PST -> 2027-01-01 00:15 PST rollover:
@@ -782,12 +774,11 @@ test("Full 24-hour 5-minute invariant sweep (288 weekday + 288 weekend ticks)", 
   const depRe = /^(1[0-2]|[1-9]):[0-5]\d$/;
   const depShortRe = /^(1[0-2]|[1-9]):[0-5]\d[ap]$/;
 
-  for (const { label, startIso, minHooks, maxHooks } of [
-    { label: "weekday", startIso: "2026-12-23T00:00:00-08:00", minHooks: 60, maxHooks: 115 },
-    { label: "weekend", startIso: "2026-12-26T00:00:00-08:00", minHooks: 40, maxHooks: 85 },
+  for (const { label, startIso } of [
+    { label: "weekday", startIso: "2026-12-23T00:00:00-08:00" },
+    { label: "weekend", startIso: "2026-12-26T00:00:00-08:00" },
   ]) {
     const startMs = Date.parse(startIso);
-    let hookCount = 0;
 
     for (let tick = 0; tick < 288; tick++) {
       const now = new Date(startMs + tick * 5 * 60_000);
@@ -795,12 +786,6 @@ test("Full 24-hour 5-minute invariant sweep (288 weekday + 288 weekend ticks)", 
 
       assert.equal(board.nb.length, 4, `${label} tick ${tick}: nb.length`);
       assert.equal(board.sb.length, 4, `${label} tick ${tick}: sb.length`);
-      assert.ok(
-        Number.isInteger(board.next_refresh_seconds) &&
-          board.next_refresh_seconds >= 600 &&
-          board.next_refresh_seconds <= 14400,
-        `${label} tick ${tick}: invalid next_refresh_seconds=${board.next_refresh_seconds}`
-      );
       assert.ok(
         Buffer.byteLength(JSON.stringify(board), "utf8") < 4500,
         `${label} tick ${tick}: payload exceeds 4500 bytes`
@@ -857,23 +842,7 @@ test("Full 24-hour 5-minute invariant sweep (288 weekday + 288 weekend ticks)", 
           );
         }
       }
-
-      const fire = shouldPushWebhook(now, { windowMin: 5 });
-      if (fire) hookCount += 1;
-      const minOfDay = tick * 5;
-      if (minOfDay >= 90 && minOfDay <= 255) {
-        assert.equal(
-          fire,
-          false,
-          `${label} tick ${tick} (${minOfDay}m): unexpected overnight webhook fire`
-        );
-      }
     }
-
-    assert.ok(
-      hookCount >= minHooks && hookCount <= maxHooks,
-      `${label} daily webhook count ${hookCount} outside [${minHooks}, ${maxHooks}]`
-    );
   }
 });
 
@@ -1127,98 +1096,6 @@ test("parseOpenMeteo covers every WMO bucket, day/night clear, extremes, and mis
   assert.equal(extreme.high, "106°");
   assert.equal(extreme.low, "28°");
   assert.equal(extreme.rain_warn, true, "30% rain threshold triggers warning");
-});
-
-test("Worker HTTP methods, /health secret isolation, and scheduled() cron webhook lifecycle", async (t) => {
-  // HEAD succeeds; PUT and DELETE return 405
-  const headRes = await worker.fetch(
-    new Request("https://example.workers.dev/caltrain?mode=schedule", { method: "HEAD" }),
-    {}
-  );
-  assert.equal(headRes.status, 200);
-  for (const method of ["PUT", "DELETE", "PATCH"]) {
-    const res = await worker.fetch(
-      new Request("https://example.workers.dev/caltrain", { method }),
-      {}
-    );
-    assert.equal(res.status, 405);
-  }
-
-  // /health reports boolean presence only and never leaks raw secrets
-  const secret511 = "secret-511-token-xyz";
-  const secretHook = "https://usetrmnl.com/api/custom_plugins/secret-hook-uuid";
-  const secretImg = "https://cdn.example.com/secret-image-path.png";
-  const healthText = await (
-    await worker.fetch(new Request("https://example.workers.dev/health"), {
-      API_511_KEY: secret511,
-      TRMNL_WEBHOOK_URL: secretHook,
-      REDIRECT_IMAGE_URL: secretImg,
-    })
-  ).text();
-  assert.ok(!healthText.includes(secret511));
-  assert.ok(!healthText.includes(secretHook));
-  assert.ok(!healthText.includes(secretImg));
-  const healthJson = JSON.parse(healthText);
-  assert.equal(healthJson.has_api_key, true);
-  assert.equal(healthJson.has_webhook_url, true);
-  assert.equal(healthJson.has_redirect_image_url, true);
-
-  // Stub globalThis.fetch to test scheduled() offline without hitting external servers
-  const origFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = origFetch;
-  });
-
-  const calls = [];
-  let webhookStatus = 200;
-  globalThis.fetch = async (url, opts = {}) => {
-    calls.push({ url: String(url), method: opts.method || "GET", body: opts.body });
-    if (String(url) === secretHook) {
-      return new Response(JSON.stringify({ ok: webhookStatus === 200 }), {
-        status: webhookStatus,
-      });
-    }
-    return new Response("Offline mock", { status: 503 });
-  };
-
-  // 1. Skips when TRMNL_WEBHOOK_URL is unset
-  await worker.scheduled({ scheduledTime: Date.parse("2026-12-24T07:43:00-08:00") }, {});
-  assert.equal(calls.length, 0);
-
-  // 2. Skips during overnight quiet window (2:30 AM PST)
-  await worker.scheduled(
-    { scheduledTime: Date.parse("2026-12-24T02:30:00-08:00") },
-    { TRMNL_WEBHOOK_URL: secretHook }
-  );
-  assert.equal(calls.length, 0);
-
-  // 3. Fires at 7:43 AM PST via ctx.waitUntil and POSTs { merge_variables }
-  const waitPromises = [];
-  await worker.scheduled(
-    { scheduledTime: Date.parse("2026-12-24T07:43:00-08:00") },
-    { TRMNL_WEBHOOK_URL: secretHook },
-    { waitUntil: (p) => waitPromises.push(p) }
-  );
-  assert.equal(waitPromises.length, 1);
-  await Promise.all(waitPromises);
-  const hookPost = calls.find((c) => c.url === secretHook);
-  assert.ok(hookPost, "Expected POST to TRMNL webhook");
-  assert.equal(hookPost.method, "POST");
-  const body = JSON.parse(hookPost.body);
-  assert.equal(body.merge_variables.station, "Sunnyvale");
-  assert.equal(body.merge_variables.nb.length, 4);
-  assert.equal(body.merge_variables.sb.length, 4);
-
-  // 4. Rejects loudly on non-2xx webhook response so Cloudflare Cron surfaces the error
-  webhookStatus = 500;
-  await assert.rejects(
-    () =>
-      worker.scheduled(
-        { scheduledTime: Date.parse("2026-12-24T07:43:00-08:00") },
-        { TRMNL_WEBHOOK_URL: secretHook }
-      ),
-    /HTTP 500/
-  );
 });
 
 test("Static SCHEDULE passes validateSchedule invariants and packs v2 deflate-raw cleanly under 1300B", async () => {
@@ -1490,10 +1367,7 @@ test("Audit regressions: DST day-shift, post-midnight dedup, 23:58/23:59 webhook
     "excludeTrains must also exclude dayOffset=-1 post-midnight trains"
   );
 
-  // 3. 23:58 weekday train 172 (1438m) triggers shouldPushWebhook at 00:01 PST (+3m elapsed)
-  assert.equal(shouldPushWebhook(new Date("2026-12-25T00:01:00-08:00")), true);
-
-  // 4. Custom weather_location sun_line uses weather-local current.time, not Pacific minOfDay
+  // 3. Custom weather_location sun_line uses weather-local current.time, not Pacific minOfDay
   const nowPartsPacificMorning = getPacificParts(new Date("2026-12-24T08:00:00-08:00")); // 8:00 AM PST
   const londonEveningWx = parseOpenMeteo(
     JSON.stringify({
@@ -2121,8 +1995,6 @@ test("Hardening regressions: alert/train XSS sanitization, zip-bomb cap, remaini
   assert.ok(sanitizedRows[0].train.length <= 12);
 
   // 3. Zip-bomb protection: reject declared huge uncompSize AND spoofed-header huge stream
-  const { ZipArchive, inflateRawWithLimit } = await import("../../src/gtfs/zip.js");
-  const { deflateRawSync } = await import("node:zlib");
   const bombZip = makeZipBytes({ "trips.txt": "x".repeat(100) });
   const dv = new DataView(bombZip.buffer, bombZip.byteOffset, bombZip.byteLength);
   let cdPos = -1;
@@ -2219,7 +2091,6 @@ test("Hardening regressions: alert/train XSS sanitization, zip-bomb cap, remaini
   assert.equal(tokyoWx.date_label, "Sat Dec 26");
 
   // 7. Observed weekday federal holidays
-  const { ClockFormatter } = await import("../../src/board/clock.js");
   const clk = new ClockFormatter();
   assert.equal(clk.isCaltrainHoliday(7, 3, "Fri"), true, "Observed Independence Day (Fri Jul 3)");
   assert.equal(clk.isCaltrainHoliday(7, 5, "Mon"), true, "Observed Independence Day (Mon Jul 5)");
@@ -2227,16 +2098,13 @@ test("Hardening regressions: alert/train XSS sanitization, zip-bomb cap, remaini
   assert.equal(clk.isCaltrainHoliday(7, 3, "Thu"), false, "Regular Thu Jul 3 is not a holiday");
 
   // 8. Weekday-only & weekend-only station empty labels
-  const { directionLabelsForStation } = await import("../../src/config/stations.js");
   assert.equal(directionLabelsForStation("gilroy", true).nb_empty_label, "Weekdays only");
   assert.equal(directionLabelsForStation("gilroy", true).sb_empty_label, "Terminus");
   assert.equal(directionLabelsForStation("broadway", false).nb_empty_label, "Weekends only");
   assert.equal(directionLabelsForStation("broadway", true).nb_empty_label, "No departures");
 });
 
-test("Stale-direction & lead-time regressions: exact-second cutoff, departed status, walk buffer, merge guard, 30s sweep, and webhook rollover sync", async () => {
-  const { BoardBuilder } = await import("../../src/board/departures.js");
-
+test("Stale-direction & lead-time regressions: exact-second cutoff, departed status, walk buffer, merge guard, and 30s sweep", async () => {
   // 1. Reproduces live 11:41:08 AM log: train departing 8s ago MUST be dropped even at minLeadMin=0
   const zeroBoard = new BoardBuilder({ minLeadMin: 0 });
   const now1141 = Date.parse("2026-12-25T19:41:08Z"); // 11:41:08 AM PST
@@ -2376,78 +2244,6 @@ test("Stale-direction & lead-time regressions: exact-second cutoff, departed sta
       `SB hero ${sb[0].train}@${sb[0].dep} stale at ${tick.toISOString()}`
     );
   }
-
-  // 7. Webhook rollover sync: every weekday & weekend departure fires on */2 cron after rollover
-  //    AND at the firing tick buildBoardPayload has already rolled past that train!
-  const { WorkerBoardBuilder } = await import("../../src/board/worker-board.js");
-  const wBoard = new WorkerBoardBuilder({ minLeadMin: 2 });
-  for (const [label, dayIso, schedKind] of [
-    ["weekday", "2026-12-24", "weekday"],
-    ["weekend", "2026-12-26", "weekend"],
-  ]) {
-    const allDeps = [
-      ...SCHEDULE[schedKind].nb.map((r) => ({ dir: "nb", depMin: r[0], train: r[1] })),
-      ...SCHEDULE[schedKind].sb.map((r) => ({ dir: "sb", depMin: r[0], train: r[1] })),
-    ].filter((d) => d.depMin < 1440);
-    for (const d of allDeps) {
-      const rollMin = d.depMin - 2;
-      // Find the first even minute strictly after rollMin (*/2 cron tick)
-      const firstEvenTick = rollMin + (rollMin % 2 === 0 ? 2 : 1);
-      if (firstEvenTick >= 1440) continue;
-      const hh = String(Math.floor(firstEvenTick / 60)).padStart(2, "0");
-      const mm = String(firstEvenTick % 60).padStart(2, "0");
-      const fireDate = new Date(`${dayIso}T${hh}:${mm}:00-08:00`);
-      assert.equal(
-        wBoard.shouldPushWebhook(fireDate, { windowMin: 2, leadMin: 2 }),
-        true,
-        `${label} ${d.dir} ${d.train} (depMin=${d.depMin}) must trigger webhook on */2 tick ${hh}:${mm}`
-      );
-      const nextRows = wBoard.getScheduledDepartures(d.dir, fireDate, 1);
-      assert.notEqual(
-        nextRows[0].train,
-        d.train,
-        `At webhook push ${hh}:${mm}, ${d.dir} ${d.train} must already be rolled off hero`
-      );
-    }
-  }
-
-  // 8. Webhook POST body matches template schema (theme + dir labels) and fits TRMNL's 5KB limit
-  const posted = [];
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = async (url, opts) => {
-    if (String(url) === "https://usetrmnl.com/api/custom_plugins/test-hook") {
-      posted.push(JSON.parse(String(opts?.body || "{}")));
-      return new Response("ok", { status: 200 });
-    }
-    return new Response("offline", { status: 503 });
-  };
-  try {
-    // 9:40 PM Fri Dec 25: NB 659 (9:41 PM) rolled over at 9:39 PM -> elapsed=1 on */2 cron -> fires!
-    await worker.scheduled(
-      { scheduledTime: Date.parse("2026-12-25T21:40:00-08:00") },
-      { TRMNL_WEBHOOK_URL: "https://usetrmnl.com/api/custom_plugins/test-hook" }
-    );
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-  assert.equal(
-    posted.length,
-    1,
-    "Webhook should push at 9:40 PM right as 9:41 PM train rolls over"
-  );
-  const mv = posted[0].merge_variables;
-  assert.equal(mv.theme, "dark");
-  assert.equal(mv.nb_dir_label, "↑ San Francisco");
-  assert.equal(mv.sb_dir_label, "↓ San Jose");
-  assert.equal(
-    mv.nb[0].train,
-    "661",
-    "At 9:40 PM with 2m lead, NB hero must already be 661 (10:11 PM)"
-  );
-  assert.ok(
-    Buffer.byteLength(JSON.stringify(posted[0]), "utf8") < 4500,
-    "Webhook JSON payload must fit cleanly under TRMNL's 5KB limit"
-  );
 });
 
 test("LIVE Trillium GTFS zip integration test (runs when API_511_KEY or LIVE_GTFS is set)", async (t) => {
@@ -2479,13 +2275,14 @@ test("LIVE 511 API integration test (runs when API_511_KEY env var is set)", asy
     t.skip("Set API_511_KEY to run live 511 SF Bay integration test");
     return;
   }
-  const res = await worker.fetch(new Request("https://example.workers.dev/caltrain"), {
-    API_511_KEY: liveKey,
+  const board = await run({
+    trmnl: {
+      plugin_settings: { custom_fields_values: { api_key: liveKey } },
+    },
   });
-  assert.equal(res.status, 200);
-  const text = await res.text();
+  const { trmnl_state: _st, ...payloadOnly } = board;
+  const text = JSON.stringify(payloadOnly);
   assert.ok(Buffer.byteLength(text, "utf8") < 4500, `Payload too large: ${text.length}B`);
-  const board = JSON.parse(text);
   assert.equal(board.station, "Sunnyvale");
   assert.equal(board.source, "live", "Expected live 511 StopMonitoring data");
   assert.equal(board.nb.length, 4);

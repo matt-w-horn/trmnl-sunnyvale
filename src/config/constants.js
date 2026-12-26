@@ -348,7 +348,6 @@ export const BoardLimits = /* @__PURE__ */ F({
   ALERT_MAX_LEN: 78,
   ALERT_TRUNC_LEN: 75,
   RAIN_WARN_PCT: 30,
-  FETCH_TIMEOUT_MS: 4000,
   SUB_FETCH_TIMEOUT_MS: 2500,
   LIVE_511_TIMEOUT_MS: 3000,
   RUN_DEADLINE_MS: 3800,
@@ -373,33 +372,12 @@ export const ValidationBounds = /* @__PURE__ */ F({
   GENERIC_DUR: /* @__PURE__ */ F({ MIN: 2, MAX: 150 }),
 });
 
-export const RefreshDefaults = /* @__PURE__ */ F({
-  DEBOUNCE_SEC: 600,
-  CLUSTER_SEC: 300,
-  POST_DEPART_BUFFER_SEC: 60,
-  PRE_SERVICE_LEAD_SEC: 1800,
-  MAX_SLEEP_SEC: 14400,
-  OVERNIGHT_GAP_SEC: 3600,
-  WEBHOOK_WINDOW_MIN: 5,
-  PRE_SERVICE_LEAD_MIN: 30,
-});
-
-export const Route = /* @__PURE__ */ F({ HEALTH: "/health", REDIRECT: "/redirect" });
-
 export const HttpStatus = /* @__PURE__ */ F({
   OK: 200,
   NOT_MODIFIED: 304,
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,
-  METHOD_NOT_ALLOWED: 405,
   TOO_MANY_REQUESTS: 429,
-  NOT_IMPLEMENTED: 501,
-});
-
-export const WorkerLimits = /* @__PURE__ */ F({
-  CACHE_MAX_AGE_SEC: 60,
-  TIMEOUT_MS: 4000,
-  CRON_WINDOW_MIN: 2,
 });
 
 export const FIXED_HOLIDAYS = /* @__PURE__ */ F(
