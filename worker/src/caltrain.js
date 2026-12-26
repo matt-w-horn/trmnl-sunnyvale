@@ -135,29 +135,35 @@ export function computeNextRefreshSeconds(nowDate, nbList, sbList, opts) {
 
 /**
  * @param {Date | string | number} nowDate
- * @param {{ windowMin?: number, schedule?: ScheduleData }} [opts]
+ * @param {{ windowMin?: number, leadMin?: number, schedule?: ScheduleData }} [opts]
  */
 export function shouldPushWebhook(
   nowDate,
-  { windowMin = RefreshDefaults.WEBHOOK_WINDOW_MIN, schedule = SCHEDULE } = {}
+  { windowMin = RefreshDefaults.WEBHOOK_WINDOW_MIN, leadMin = 0, schedule = SCHEDULE } = {}
 ) {
   const builder = schedule === SCHEDULE ? DEFAULT_BOARD : new WorkerBoardBuilder({ schedule });
-  return builder.shouldPushWebhook(nowDate, { windowMin });
+  return builder.shouldPushWebhook(nowDate, { windowMin, leadMin });
 }
 
 /**
- * @param {{ apiKey?: string, now?: Date | string | number, fetchImpl?: typeof fetch, timeoutMs?: number, forceFallback?: boolean, includeWeather?: boolean, schedule?: ScheduleData, stationId?: string, waypoints?: import("../../src/config/stations.js").ResolvedWaypoints | null, use24h?: boolean, weatherLocation?: string, tempUnit?: string }} [opts]
+ * @param {{ apiKey?: string, now?: Date | string | number, fetchImpl?: typeof fetch, timeoutMs?: number, forceFallback?: boolean, includeWeather?: boolean, schedule?: ScheduleData, stationId?: string, waypoints?: import("../../src/config/stations.js").ResolvedWaypoints | null, use24h?: boolean, minLeadMin?: number | string, weatherLocation?: string, tempUnit?: string, theme?: string }} [opts]
  */
 export function buildBoardPayload({
   schedule = SCHEDULE,
   stationId = StationKey.SUNNYVALE,
   waypoints = null,
   use24h = false,
+  minLeadMin = BoardLimits.DEFAULT_LEAD_MIN,
   ...rest
 } = {}) {
+  const lead = BoardBuilder.parseLeadMin(minLeadMin);
   const builder =
-    schedule === SCHEDULE && stationId === StationKey.SUNNYVALE && !waypoints && !use24h
+    schedule === SCHEDULE &&
+    stationId === StationKey.SUNNYVALE &&
+    !waypoints &&
+    !use24h &&
+    lead === BoardLimits.DEFAULT_LEAD_MIN
       ? DEFAULT_BOARD
-      : new WorkerBoardBuilder({ schedule, stationId, waypoints, use24h });
+      : new WorkerBoardBuilder({ schedule, stationId, waypoints, use24h, minLeadMin: lead });
   return builder.build(rest);
 }

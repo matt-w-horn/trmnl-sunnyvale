@@ -1,10 +1,19 @@
-import { BoardSource, HttpStatus, Route, WorkerLimits } from "../../src/config/constants.js";
+import {
+  BoardLimits,
+  BoardSource,
+  HttpStatus,
+  Route,
+  TempUnit,
+  Theme,
+  TimeFormat,
+  WorkerLimits,
+} from "../../src/config/constants.js";
 // @ts-check
-import { buildBoardPayload, shouldPushWebhook } from "./caltrain.js";
+import { BoardBuilder, buildBoardPayload, shouldPushWebhook } from "./caltrain.js";
 import { SCHEDULE } from "./schedule.js";
 
 /**
- * @typedef {{ API_511_KEY?: string, TRMNL_WEBHOOK_URL?: string, REDIRECT_IMAGE_URL?: string }} WorkerEnv
+ * @typedef {{ API_511_KEY?: string, TRMNL_WEBHOOK_URL?: string, REDIRECT_IMAGE_URL?: string, THEME?: string, TIME_FORMAT?: string, TEMP_UNIT?: string, WEATHER_LOCATION?: string, MIN_LEAD_MIN?: string }} WorkerEnv
  * @typedef {{ scheduledTime?: number }} ScheduledEventLike
  * @typedef {{ waitUntil?: (promise: Promise<unknown>) => void }} ExecutionContextLike
  */
@@ -26,6 +35,40 @@ function jsonResponse(body, status = HttpStatus.OK, maxAge = WorkerLimits.CACHE_
 }
 
 /** @param {WorkerEnv} env */
+function parseWorkerPrefs(env) {
+  const minLeadMin = BoardBuilder.parseLeadMin(env?.MIN_LEAD_MIN);
+  const theme =
+    String(env?.THEME || "")
+      .trim()
+      .toLowerCase() === Theme.LIGHT
+      ? Theme.LIGHT
+      : Theme.DARK;
+  const use24h =
+    String(env?.TIME_FORMAT || "")
+      .trim()
+      .toLowerCase() === TimeFormat.H24;
+  const tempUnit =
+    String(env?.TEMP_UNIT || "")
+      .trim()
+      .toLowerCase() === TempUnit.CELSIUS
+      ? TempUnit.CELSIUS
+      : TempUnit.FAHRENHEIT;
+  const weatherLocation = String(env?.WEATHER_LOCATION || "").trim();
+  return { minLeadMin, theme, use24h, tempUnit, weatherLocation };
+}
+
+/**
+ * Strips worker-only fields so webhook POST payloads stay cleanly under TRMNL's 5KB cap.
+ * @param {Awaited<ReturnType<typeof buildBoardPayload>>} payload
+ */
+function toWebhookMergeVars(payload) {
+  const { as_of: _ao, next_refresh_seconds: _nr, nb, sb, ...rest } = payload;
+  /** @param {typeof nb} rows */
+  const slim = (rows) => rows.map(({ svc_title: _st, dur: _du, dest: _ds, ...r }) => r);
+  return { ...rest, nb: slim(nb), sb: slim(sb) };
+}
+
+/** @param {WorkerEnv} env */
 function handleHealth(env) {
   return jsonResponse(
     {
@@ -33,6 +76,7 @@ function handleHealth(env) {
       has_api_key: Boolean(env?.API_511_KEY),
       has_webhook_url: Boolean(env?.TRMNL_WEBHOOK_URL),
       has_redirect_image_url: Boolean(env?.REDIRECT_IMAGE_URL),
+      min_lead_min: BoardBuilder.parseLeadMin(env?.MIN_LEAD_MIN),
       feed_start: SCHEDULE.feed_start,
       feed_end: SCHEDULE.feed_end,
     },
@@ -42,22 +86,25 @@ function handleHealth(env) {
 }
 
 /**
- * @param {string} apiKey
+ * @param {WorkerEnv} env
  * @param {boolean} forceFallback
  */
-async function buildPayloadSafe(apiKey, forceFallback) {
+async function buildPayloadSafe(env, forceFallback) {
+  const prefs = parseWorkerPrefs(env);
   try {
     return await buildBoardPayload({
-      apiKey,
+      apiKey: env?.API_511_KEY || "",
       now: new Date(),
       forceFallback,
       timeoutMs: WorkerLimits.TIMEOUT_MS,
+      ...prefs,
     });
   } catch {
     return buildBoardPayload({
       apiKey: "",
       now: new Date(),
       forceFallback: true,
+      ...prefs,
     });
   }
 }
@@ -105,7 +152,7 @@ export default {
     }
 
     const forceFallback = url.searchParams.get("mode") === BoardSource.SCHEDULE;
-    const payload = await buildPayloadSafe(env?.API_511_KEY || "", forceFallback);
+    const payload = await buildPayloadSafe(env, forceFallback);
 
     if (url.pathname === Route.REDIRECT) {
       return handleRedirect(env, payload);
@@ -115,7 +162,8 @@ export default {
   },
 
   /**
-   * Cloudflare Cron Trigger (every 5 minutes): pushes TRMNL Webhook right after Sunnyvale departures.
+   * Cloudflare Cron Trigger (every 2 minutes): pushes TRMNL Webhook right as Sunnyvale trains
+   * cross the lead-time rollover threshold (depMin - minLeadMin).
    * @param {ScheduledEventLike} event
    * @param {WorkerEnv} [env]
    * @param {ExecutionContextLike | null} [ctx]
@@ -123,7 +171,15 @@ export default {
   async scheduled(event, env = {}, ctx = null) {
     if (!env?.TRMNL_WEBHOOK_URL) return;
     const now = event?.scheduledTime ? new Date(event.scheduledTime) : new Date();
-    if (!shouldPushWebhook(now, { windowMin: WorkerLimits.CRON_WINDOW_MIN })) return;
+    const prefs = parseWorkerPrefs(env);
+    if (
+      !shouldPushWebhook(now, {
+        windowMin: WorkerLimits.CRON_WINDOW_MIN,
+        leadMin: prefs.minLeadMin ?? BoardLimits.DEFAULT_LEAD_MIN,
+      })
+    ) {
+      return;
+    }
 
     const webhookUrl = env.TRMNL_WEBHOOK_URL;
     const push = async () => {
@@ -131,11 +187,12 @@ export default {
         apiKey: env?.API_511_KEY || "",
         now,
         timeoutMs: WorkerLimits.TIMEOUT_MS,
+        ...prefs,
       });
       const res = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ merge_variables: payload }),
+        body: JSON.stringify({ merge_variables: toWebhookMergeVars(payload) }),
       });
       if (!res.ok) {
         throw new Error(`TRMNL webhook push failed with HTTP ${res.status}`);

@@ -72,6 +72,20 @@ custom_fields:
     options:
       - 12-hour (7:32 AM): 12h
       - 24-hour (19:32): 24h
+  - keyname: min_lead_min
+    field_type: select
+    name: Walk / Lead Buffer
+    description: Hide trains leaving sooner than this buffer so e-ink refresh lag never leaves a departed train on screen.
+    default: '2'
+    optional: true
+    options:
+      - 0 min (Exact Departure): '0'
+      - 1 min: '1'
+      - 2 min (Recommended): '2'
+      - 3 min: '3'
+      - 5 min: '5'
+      - 10 min: '10'
+      - 15 min: '15'
   - keyname: nb_stop_1
     field_type: select
     name: Northbound Stop 1

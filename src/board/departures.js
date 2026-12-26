@@ -40,7 +40,7 @@ import { ClockFormatter, PACIFIC_CLOCK } from "./clock.js";
  * @typedef {{ train: string, type: ServiceTypeValue, label: string, badge: string, svc_title: string, dep: string, mer: string, dep_short: string, dur: string, arr: string, arr_short: string, arr_full: string, arr_dest: DestinationValue, arr_epoch_ms: number | null, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, mins_away: number, epoch_ms: number, hero_sub: string, follow_lbl: string, arr_line: string, follow_arr: string, miss_line: string, track_stops: TrackStopRow[] }} DepartureRow
  */
 
-export const SUNNYVALE_STOPS = Object.freeze({
+export const SUNNYVALE_STOPS = /* @__PURE__ */ Object.freeze({
   nb: SpecialStopId.SUNNYVALE_NB,
   sb: SpecialStopId.SUNNYVALE_SB,
 });
@@ -59,19 +59,35 @@ export class BoardBuilder {
   #isDefaultStation;
   /** @type {boolean} */
   #use24h;
+  /** @type {number} */
+  #minLeadMin;
   /** @type {ClockFormatter} */
   #clock;
   /** @type {Map<string, TrainMetaEntry>} */
   #trainMeta;
 
   /**
-   * @param {{ schedule?: ScheduleData, stationId?: string, waypoints?: ResolvedWaypoints | null, use24h?: boolean, clock?: ClockFormatter, trainMeta?: Map<string, TrainMetaEntry> }} [opts]
+   * Parses and clamps a user-configured lead-time / walk buffer (minutes) to [0, MAX_LEAD_MIN].
+   * @param {unknown} raw
+   * @returns {number}
+   */
+  static parseLeadMin(raw) {
+    const s = raw == null ? "" : String(raw).trim();
+    const n = s ? Number(s) : Number.NaN;
+    return Number.isFinite(n)
+      ? Math.max(0, Math.min(BoardLimits.MAX_LEAD_MIN, Math.round(n)))
+      : BoardLimits.DEFAULT_LEAD_MIN;
+  }
+
+  /**
+   * @param {{ schedule?: ScheduleData, stationId?: string, waypoints?: ResolvedWaypoints | null, use24h?: boolean, minLeadMin?: number | string, clock?: ClockFormatter, trainMeta?: Map<string, TrainMetaEntry> }} [opts]
    */
   constructor({
     schedule = SCHEDULE,
     stationId = StationKey.SUNNYVALE,
     waypoints = null,
     use24h = false,
+    minLeadMin = BoardLimits.DEFAULT_LEAD_MIN,
     clock = PACIFIC_CLOCK,
     trainMeta,
   } = {}) {
@@ -80,6 +96,7 @@ export class BoardBuilder {
     this.#waypoints = waypoints || resolveWaypoints(this.#station.id);
     this.#isDefaultStation = this.#station.id === StationKey.SUNNYVALE;
     this.#use24h = use24h;
+    this.#minLeadMin = BoardBuilder.parseLeadMin(minLeadMin);
     this.#clock = clock;
     this.#trainMeta = trainMeta || BoardBuilder.buildTrainMeta(schedule);
   }
@@ -94,6 +111,10 @@ export class BoardBuilder {
 
   get use24h() {
     return this.#use24h;
+  }
+
+  get minLeadMin() {
+    return this.#minLeadMin;
   }
 
   get clock() {
@@ -385,11 +406,15 @@ export class BoardBuilder {
     const rows = [];
     /** @type {Set<string>} */
     const seen = new Set();
+    const minDepMs = nowMs + this.#minLeadMin * TimeConst.MS_PER_MIN;
 
     for (const visit of visits) {
       const mvj = visit?.MonitoredVehicleJourney;
       const mc = mvj?.MonitoredCall;
       if (!mvj || !mc) continue;
+
+      const depStatus = String(mc.DepartureStatus || mc.ArrivalStatus || "").toLowerCase();
+      if (depStatus.includes("depart")) continue;
 
       const rawTrain = String(
         mvj?.FramedVehicleJourneyRef?.DatedVehicleJourneyRef || mvj?.VehicleRef || ""
@@ -400,7 +425,7 @@ export class BoardBuilder {
       if (!expectedIso) continue;
 
       const depMs = Date.parse(expectedIso);
-      if (!Number.isFinite(depMs) || depMs < nowMs - BoardLimits.DEPARTURE_GRACE_MS) continue;
+      if (!Number.isFinite(depMs) || depMs < minDepMs) continue;
 
       const aimedMs = aimedIso ? Date.parse(aimedIso) : depMs;
       const rawDelayMin = Number.isFinite(aimedMs)
@@ -408,7 +433,6 @@ export class BoardBuilder {
         : 0;
       const delay = rawDelayMin >= BoardLimits.DELAY_REPORT_MIN ? rawDelayMin : 0;
 
-      const depStatus = String(mc.DepartureStatus || mc.ArrivalStatus || "").toLowerCase();
       const canceled = depStatus.includes("cancel");
 
       const dedupKey = train || String(Math.round(depMs / TimeConst.MS_PER_MIN));
@@ -462,8 +486,10 @@ export class BoardBuilder {
     excludeTrains = new Set()
   ) {
     const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
+    const nowMs = now.getTime();
+    const minDepMs = nowMs + this.#minLeadMin * TimeConst.MS_PER_MIN;
     const nowParts = this.#clock.getParts(now);
-    const nowMinuteMs = now.getTime() - nowParts.second * 1000;
+    const nowMinuteMs = nowMs - nowParts.second * 1000;
     /** @type {DepartureRow[]} */
     const candidates = [];
 
@@ -480,6 +506,8 @@ export class BoardBuilder {
         if (deltaMin < 0) continue;
         if (dayOffset === -1 && depMin < TimeConst.MIN_PER_DAY) continue;
         if (dayOffset <= 0 && excludeTrains.has(train)) continue;
+        const depMs = nowMinuteMs + deltaMin * TimeConst.MS_PER_MIN;
+        if (depMs < minDepMs) continue;
 
         candidates.push(
           this.#makeRow({
@@ -487,7 +515,7 @@ export class BoardBuilder {
             train,
             svc: BoardBuilder.#classifyCode(code),
             depMin,
-            depMs: nowMinuteMs + deltaMin * TimeConst.MS_PER_MIN,
+            depMs,
             dur,
             dest,
             delay: 0,
@@ -500,7 +528,7 @@ export class BoardBuilder {
       }
     }
 
-    candidates.sort((a, b) => a.mins_away - b.mins_away);
+    candidates.sort((a, b) => a.epoch_ms - b.epoch_ms);
     /** @type {DepartureRow[]} */
     const out = [];
     /** @type {Set<string>} */
@@ -556,23 +584,25 @@ export class BoardBuilder {
    * @returns {DepartureRow[]}
    */
   mergeWithSchedule(liveRows, direction, nowDate) {
-    const base = Array.isArray(liveRows) ? liveRows.slice(0, BoardLimits.ROW_COUNT) : [];
-    if (base.length >= BoardLimits.ROW_COUNT) return BoardBuilder.#attachMissedArrival(base);
     const nowMs = nowDate.getTime();
+    const minDepMs = nowMs + this.#minLeadMin * TimeConst.MS_PER_MIN;
+    const base = Array.isArray(liveRows)
+      ? liveRows.filter((r) => r.epoch_ms >= minDepMs).slice(0, BoardLimits.ROW_COUNT)
+      : [];
+    if (base.length >= BoardLimits.ROW_COUNT) return BoardBuilder.#attachMissedArrival(base);
     const exclude = new Set(base.map((r) => r.train));
-    const fill = this.getScheduledDepartures(direction, nowDate, BoardLimits.ROW_COUNT, exclude);
+    const fill = this.getScheduledDepartures(
+      direction,
+      nowDate,
+      BoardLimits.ROW_COUNT * 3,
+      exclude
+    );
     const merged = [...base];
-    const lastLiveMs =
-      base.length > 0 ? base[base.length - 1].epoch_ms : nowMs - BoardLimits.DEPARTURE_GRACE_MS;
+    const lastLiveMs = base.length > 0 ? base[base.length - 1].epoch_ms : minDepMs;
 
     for (const item of fill) {
       if (merged.length >= BoardLimits.ROW_COUNT) break;
-      if (base.length > 0 && item.epoch_ms <= lastLiveMs + BoardLimits.DEPARTURE_GRACE_MS) continue;
-      merged.push(item);
-    }
-    for (const item of fill) {
-      if (merged.length >= BoardLimits.ROW_COUNT) break;
-      if (merged.some((m) => m.train === item.train && m.dep_short === item.dep_short)) continue;
+      if (base.length > 0 && item.epoch_ms <= lastLiveMs + BoardLimits.MERGE_DEDUP_MS) continue;
       merged.push(item);
     }
     return BoardBuilder.#attachMissedArrival(merged.slice(0, BoardLimits.ROW_COUNT));

@@ -115,40 +115,42 @@ export class PluginRunner {
 
   #parseSettings() {
     const fields = this.#input?.trmnl?.plugin_settings?.custom_fields_values || {};
+    /** @param {unknown} v */
+    const norm = (v) =>
+      String(v || "")
+        .trim()
+        .toLowerCase();
     const station = resolveStation(fields.station);
     const waypoints = resolveWaypoints(station.id, {
       nbStops: [fields.nb_stop_1, fields.nb_stop_2, fields.nb_stop_3],
       sbStops: [fields.sb_stop_1, fields.sb_stop_2, fields.sb_stop_3],
     });
-    const theme =
-      String(fields.theme || "")
-        .trim()
-        .toLowerCase() === Theme.LIGHT
-        ? Theme.LIGHT
-        : Theme.DARK;
-    const use24h =
-      String(fields.time_format || "")
-        .trim()
-        .toLowerCase() === TimeFormat.H24;
+    const theme = norm(fields.theme) === Theme.LIGHT ? Theme.LIGHT : Theme.DARK;
+    const use24h = norm(fields.time_format) === TimeFormat.H24;
     const tempUnit =
-      String(fields.temp_unit || "")
-        .trim()
-        .toLowerCase() === TempUnit.CELSIUS
-        ? TempUnit.CELSIUS
-        : TempUnit.FAHRENHEIT;
+      norm(fields.temp_unit) === TempUnit.CELSIUS ? TempUnit.CELSIUS : TempUnit.FAHRENHEIT;
     const wxLoc = parseWeatherLocation(fields.weather_location, station);
+    const minLeadMin = BoardBuilder.parseLeadMin(fields.min_lead_min);
     const apiKey = String(fields.api_key || "").trim();
     const prevState =
       this.#input?.trmnl?.state && typeof this.#input.trmnl.state === "object"
         ? /** @type {AnyTrmnlState} */ (this.#input.trmnl.state)
         : null;
-    return { station, waypoints, theme, use24h, tempUnit, wxLoc, apiKey, prevState };
+    return { station, waypoints, theme, use24h, tempUnit, wxLoc, minLeadMin, apiKey, prevState };
   }
 
   /**
-   * @param {{ station: ResolvedStation, wxFmt: WeatherFormatter, wxLoc: { lat: number, lon: number, custom: boolean }, apiKey: string, fetchWx: boolean, fetch511: boolean, needGtfsSync: boolean, syncClient: GtfsSyncClient, deadlineMs: number }} params
+   * @param {ResolvedStation} station
+   * @param {WeatherFormatter} wxFmt
+   * @param {{ lat: number, lon: number, custom: boolean }} wxLoc
+   * @param {string} apiKey
+   * @param {boolean} fetchWx
+   * @param {boolean} fetch511
+   * @param {boolean} needGtfsSync
+   * @param {GtfsSyncClient} syncClient
+   * @param {number} deadlineMs
    */
-  static #buildJobs({
+  static #buildJobs(
     station,
     wxFmt,
     wxLoc,
@@ -157,8 +159,8 @@ export class PluginRunner {
     fetch511,
     needGtfsSync,
     syncClient,
-    deadlineMs,
-  }) {
+    deadlineMs
+  ) {
     /** @type {Array<{ kind: FetchJobKindValue, promise: Promise<any> }>} */
     const jobs = [];
     if (fetchWx) {
@@ -368,9 +370,13 @@ export class PluginRunner {
   }
 
   /**
-   * @param {{ source: string, apiKey: string, errKind: "auth" | "rate" | "error" | null, quietOvernight: boolean, asOf: string }} params
+   * @param {string} source
+   * @param {string} apiKey
+   * @param {"auth" | "rate" | "error" | null} errKind
+   * @param {boolean} quietOvernight
+   * @param {string} asOf
    */
-  static #formatStatusLabel({ source, apiKey, errKind, quietOvernight, asOf }) {
+  static #formatStatusLabel(source, apiKey, errKind, quietOvernight, asOf) {
     if (source === BoardSource.LIVE) return `Live · ${asOf}`;
     if (!apiKey || quietOvernight) return `SCHED · ${asOf}`;
     if (errKind === "auth") return `BAD 511 KEY · ${asOf}`;
@@ -384,7 +390,7 @@ export class PluginRunner {
     const nowMs = nowDate.getTime();
     const nowSec = Math.floor(nowMs / 1000);
     const nowParts = this.#clock.getParts(nowDate);
-    const { station, waypoints, theme, use24h, tempUnit, wxLoc, apiKey, prevState } =
+    const { station, waypoints, theme, use24h, tempUnit, wxLoc, minLeadMin, apiKey, prevState } =
       this.#parseSettings();
 
     /** @type {ScheduleData} */
@@ -440,7 +446,7 @@ export class PluginRunner {
     const wxBackedOff = prevWxBo > nowSec;
     const fetchWx = !hasPolledWx && !wxFresh && !wxBackedOff;
 
-    const jobs = PluginRunner.#buildJobs({
+    const jobs = PluginRunner.#buildJobs(
       station,
       wxFmt,
       wxLoc,
@@ -449,8 +455,8 @@ export class PluginRunner {
       fetch511,
       needGtfsSync,
       syncClient,
-      deadlineMs,
-    });
+      deadlineMs
+    );
 
     const settled = await Promise.allSettled(jobs.map((j) => j.promise));
     /** @type {Map<FetchJobKindValue, PromiseSettledResult<any>>} */
@@ -472,6 +478,7 @@ export class PluginRunner {
       stationId: station.id,
       waypoints,
       use24h,
+      minLeadMin,
       clock: this.#clock,
     });
     const { wx, nextWxCache, nextWxBo } = this.#resolveWeather({
@@ -486,7 +493,7 @@ export class PluginRunner {
       nowSec,
       prevWxBo: wxBackedOff ? prevWxBo : 0,
     });
-    const liveResult = fetch511
+    const { nbLive, sbLive, liveOkCount, validHttpCount, errKind, alert } = fetch511
       ? PluginRunner.#parseLiveTransit(results, nowMs, station, board)
       : {
           nbLive: null,
@@ -496,7 +503,6 @@ export class PluginRunner {
           errKind: active511Bo ? active511Bo.r : null,
           alert: AlertEvaluator.empty(),
         };
-    const { nbLive, sbLive, liveOkCount, validHttpCount, errKind, alert } = liveResult;
 
     /** @type {Sf511BackoffEntry | null} */
     let next511Bo = active511Bo;
@@ -543,13 +549,7 @@ export class PluginRunner {
       theme,
       source,
       gtfs_cache: gtfsCache,
-      status_label: PluginRunner.#formatStatusLabel({
-        source,
-        apiKey,
-        errKind,
-        quietOvernight,
-        asOf,
-      }),
+      status_label: PluginRunner.#formatStatusLabel(source, apiKey, errKind, quietOvernight, asOf),
       ...directionLabelsForStation(station.id, isWeekend),
       alert,
       wx,

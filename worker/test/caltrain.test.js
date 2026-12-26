@@ -2234,6 +2234,222 @@ test("Hardening regressions: alert/train XSS sanitization, zip-bomb cap, remaini
   assert.equal(directionLabelsForStation("broadway", true).nb_empty_label, "No departures");
 });
 
+test("Stale-direction & lead-time regressions: exact-second cutoff, departed status, walk buffer, merge guard, 30s sweep, and webhook rollover sync", async () => {
+  const { BoardBuilder } = await import("../../src/board/departures.js");
+
+  // 1. Reproduces live 11:41:08 AM log: train departing 8s ago MUST be dropped even at minLeadMin=0
+  const zeroBoard = new BoardBuilder({ minLeadMin: 0 });
+  const now1141 = Date.parse("2026-12-25T19:41:08Z"); // 11:41:08 AM PST
+  const staleLiveRaw = make511Payload([
+    makeVisit({
+      train: "623",
+      lineRef: "Local Weekend",
+      aimed: "2026-12-25T19:41:00Z",
+      expected: "2026-12-25T19:41:00Z", // 8s in the past (old 60s grace wrongly kept it!)
+    }),
+    makeVisit({
+      train: "625",
+      lineRef: "Local Weekend",
+      aimed: "2026-12-25T20:11:00Z",
+      expected: "2026-12-25T20:11:06Z",
+    }),
+  ]);
+  const parsedZero = zeroBoard.parseStopMonitoring(staleLiveRaw, "nb", now1141);
+  assert.deepEqual(
+    parsedZero.map((r) => r.train),
+    ["625"],
+    "Train departed 8s ago must never remain in hero slot even when minLeadMin=0"
+  );
+
+  // 2. Explicit DepartureStatus/ArrivalStatus = "departed" is dropped even if expected time is future
+  const departedRaw = make511Payload([
+    makeVisit({
+      train: "623",
+      lineRef: "Local Weekend",
+      aimed: "2026-12-25T19:41:00Z",
+      expected: "2026-12-25T19:45:00Z",
+      status: "departed",
+    }),
+    makeVisit({
+      train: "625",
+      lineRef: "Local Weekend",
+      aimed: "2026-12-25T20:11:00Z",
+      expected: "2026-12-25T20:11:00Z",
+    }),
+  ]);
+  const parsedDeparted = zeroBoard.parseStopMonitoring(departedRaw, "nb", now1141);
+  assert.deepEqual(
+    parsedDeparted.map((r) => r.train),
+    ["625"],
+    "DepartureStatus=departed must always be filtered out"
+  );
+
+  // 3. Scheduled departures must check exact seconds (9:41:55 PM must drop 9:41:00 PM even at minLeadMin=0)
+  const at94155 = new Date("2026-12-25T21:41:55-08:00");
+  const schedZero = zeroBoard.getScheduledDepartures("nb", at94155, 4);
+  assert.notEqual(
+    schedZero[0].dep,
+    "9:41",
+    "Scheduled 9:41 PM train must be dropped at 9:41:55 PM instead of truncating seconds"
+  );
+  assert.ok(
+    schedZero.every((r) => r.epoch_ms >= at94155.getTime()),
+    "Every scheduled train must depart at or after exact nowMs"
+  );
+
+  // 4. Default minLeadMin (2 min) rolls over trains leaving in < 2m and clamps hostile values safely
+  const defaultBoard = new BoardBuilder();
+  const at93930 = Date.parse("2026-12-26T05:39:30Z"); // 9:39:30 PM PST
+  const at93900 = Date.parse("2026-12-26T05:39:00Z"); // 9:39:00 PM PST
+  const eveningNbRaw = make511Payload([
+    makeVisit({
+      train: "659",
+      lineRef: "Local Weekend",
+      aimed: "2026-12-26T05:41:00Z",
+      expected: "2026-12-26T05:41:06Z", // +1m36s at 9:39:30 (< 2m), +2m06s at 9:39:00 (>= 2m)
+    }),
+    makeVisit({
+      train: "661",
+      lineRef: "Local Weekend",
+      aimed: "2026-12-26T06:11:00Z",
+      expected: "2026-12-26T06:11:06Z",
+    }),
+  ]);
+  assert.deepEqual(
+    defaultBoard.parseStopMonitoring(eveningNbRaw, "nb", at93900).map((r) => r.train),
+    ["659", "661"],
+    "Train +2m06s away should stay visible with default 2m lead buffer"
+  );
+  assert.deepEqual(
+    defaultBoard.parseStopMonitoring(eveningNbRaw, "nb", at93930).map((r) => r.train),
+    ["661"],
+    "Train +1m36s away should roll over cleanly with default 2m lead buffer"
+  );
+  assert.equal(new BoardBuilder({ minLeadMin: -10 }).minLeadMin, 0);
+  assert.equal(new BoardBuilder({ minLeadMin: 999 }).minLeadMin, 30);
+
+  // 5. mergeWithSchedule late-night partial live: must NEVER re-inject departed 659 @ 9:41 PM
+  const at94124 = new Date("2026-12-25T21:41:24-08:00");
+  const liveAfter659 = defaultBoard.parseStopMonitoring(
+    make511Payload([
+      makeVisit({
+        train: "661",
+        lineRef: "Local Weekend",
+        aimed: "2026-12-26T06:11:00Z",
+        expected: "2026-12-26T06:11:06Z",
+      }),
+      makeVisit({
+        train: "663",
+        lineRef: "Local Weekend",
+        aimed: "2026-12-26T06:45:00Z",
+        expected: "2026-12-26T06:45:06Z",
+      }),
+    ]),
+    "nb",
+    at94124.getTime()
+  );
+  const mergedLate = defaultBoard.mergeWithSchedule(liveAfter659, "nb", at94124);
+  assert.ok(
+    !mergedLate.some((r) => r.train === "659"),
+    "mergeWithSchedule must never re-inject departed train 659"
+  );
+  for (let i = 1; i < mergedLate.length; i++) {
+    assert.ok(
+      mergedLate[i].epoch_ms >= mergedLate[i - 1].epoch_ms,
+      "Merged departures must stay chronologically sorted"
+    );
+  }
+
+  // 6. Staggered NB/SB 30s sweep across BOTH NB (9:41) and SB (9:59) departures (49 ticks)
+  const leadMs = defaultBoard.minLeadMin * 60_000;
+  const sweepStart = Date.parse("2026-12-25T21:38:00-08:00");
+  for (let step = 0; step <= 48; step++) {
+    const tick = new Date(sweepStart + step * 30_000);
+    const nb = defaultBoard.mergeWithSchedule(null, "nb", tick);
+    const sb = defaultBoard.mergeWithSchedule(null, "sb", tick);
+    assert.ok(
+      nb[0].epoch_ms >= tick.getTime() + leadMs,
+      `NB hero ${nb[0].train}@${nb[0].dep} stale at ${tick.toISOString()}`
+    );
+    assert.ok(
+      sb[0].epoch_ms >= tick.getTime() + leadMs,
+      `SB hero ${sb[0].train}@${sb[0].dep} stale at ${tick.toISOString()}`
+    );
+  }
+
+  // 7. Webhook rollover sync: every weekday & weekend departure fires on */2 cron after rollover
+  //    AND at the firing tick buildBoardPayload has already rolled past that train!
+  const { WorkerBoardBuilder } = await import("../../src/board/worker-board.js");
+  const wBoard = new WorkerBoardBuilder({ minLeadMin: 2 });
+  for (const [label, dayIso, schedKind] of [
+    ["weekday", "2026-12-24", "weekday"],
+    ["weekend", "2026-12-26", "weekend"],
+  ]) {
+    const allDeps = [
+      ...SCHEDULE[schedKind].nb.map((r) => ({ dir: "nb", depMin: r[0], train: r[1] })),
+      ...SCHEDULE[schedKind].sb.map((r) => ({ dir: "sb", depMin: r[0], train: r[1] })),
+    ].filter((d) => d.depMin < 1440);
+    for (const d of allDeps) {
+      const rollMin = d.depMin - 2;
+      // Find the first even minute strictly after rollMin (*/2 cron tick)
+      const firstEvenTick = rollMin + (rollMin % 2 === 0 ? 2 : 1);
+      if (firstEvenTick >= 1440) continue;
+      const hh = String(Math.floor(firstEvenTick / 60)).padStart(2, "0");
+      const mm = String(firstEvenTick % 60).padStart(2, "0");
+      const fireDate = new Date(`${dayIso}T${hh}:${mm}:00-08:00`);
+      assert.equal(
+        wBoard.shouldPushWebhook(fireDate, { windowMin: 2, leadMin: 2 }),
+        true,
+        `${label} ${d.dir} ${d.train} (depMin=${d.depMin}) must trigger webhook on */2 tick ${hh}:${mm}`
+      );
+      const nextRows = wBoard.getScheduledDepartures(d.dir, fireDate, 1);
+      assert.notEqual(
+        nextRows[0].train,
+        d.train,
+        `At webhook push ${hh}:${mm}, ${d.dir} ${d.train} must already be rolled off hero`
+      );
+    }
+  }
+
+  // 8. Webhook POST body matches template schema (theme + dir labels) and fits TRMNL's 5KB limit
+  const posted = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url) === "https://usetrmnl.com/api/custom_plugins/test-hook") {
+      posted.push(JSON.parse(String(opts?.body || "{}")));
+      return new Response("ok", { status: 200 });
+    }
+    return new Response("offline", { status: 503 });
+  };
+  try {
+    // 9:40 PM Fri Dec 25: NB 659 (9:41 PM) rolled over at 9:39 PM -> elapsed=1 on */2 cron -> fires!
+    await worker.scheduled(
+      { scheduledTime: Date.parse("2026-12-25T21:40:00-08:00") },
+      { TRMNL_WEBHOOK_URL: "https://usetrmnl.com/api/custom_plugins/test-hook" }
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  assert.equal(
+    posted.length,
+    1,
+    "Webhook should push at 9:40 PM right as 9:41 PM train rolls over"
+  );
+  const mv = posted[0].merge_variables;
+  assert.equal(mv.theme, "dark");
+  assert.equal(mv.nb_dir_label, "↑ San Francisco");
+  assert.equal(mv.sb_dir_label, "↓ San Jose");
+  assert.equal(
+    mv.nb[0].train,
+    "661",
+    "At 9:40 PM with 2m lead, NB hero must already be 661 (10:11 PM)"
+  );
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(posted[0]), "utf8") < 4500,
+    "Webhook JSON payload must fit cleanly under TRMNL's 5KB limit"
+  );
+});
+
 test("LIVE Trillium GTFS zip integration test (runs when API_511_KEY or LIVE_GTFS is set)", async (t) => {
   if (!process.env.API_511_KEY && !process.env.LIVE_GTFS) {
     t.skip("Set API_511_KEY or LIVE_GTFS=1 to run live Trillium GTFS integration test");

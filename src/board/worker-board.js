@@ -11,9 +11,10 @@ import {
   RefreshDefaults,
   ScheduleKind,
   TempUnit,
+  Theme,
   TimeConst,
 } from "../config/constants.js";
-import { parseWeatherLocation } from "../config/stations.js";
+import { directionLabelsForStation, parseWeatherLocation } from "../config/stations.js";
 import { AlertEvaluator } from "./alerts.js";
 import { BoardBuilder } from "./departures.js";
 import { WeatherFormatter } from "./weather.js";
@@ -71,10 +72,12 @@ export class WorkerBoardBuilder extends BoardBuilder {
   }
 
   /**
+   * Returns true during the cron window immediately after any train crosses its rollover
+   * threshold (`depMin - leadMin`), or during the pre-service morning wake window.
    * @param {Date | string | number} nowDate
-   * @param {{ windowMin?: number }} [opts]
+   * @param {{ windowMin?: number, leadMin?: number }} [opts]
    */
-  shouldPushWebhook(nowDate, { windowMin = RefreshDefaults.WEBHOOK_WINDOW_MIN } = {}) {
+  shouldPushWebhook(nowDate, { windowMin = RefreshDefaults.WEBHOOK_WINDOW_MIN, leadMin = 0 } = {}) {
     const now = nowDate instanceof Date ? nowDate : new Date(nowDate);
     const parts = this.clock.getParts(now);
     const tableKey = this.clock.isWeekendSchedule(parts, this.schedule)
@@ -88,7 +91,7 @@ export class WorkerBoardBuilder extends BoardBuilder {
       : ScheduleKind.WEEKDAY;
     const prevOvernight = [...this.schedule[prevKey].nb, ...this.schedule[prevKey].sb]
       .map((r) => r[0])
-      .filter((m) => m >= TimeConst.MIN_PER_DAY - windowMin)
+      .filter((m) => m - leadMin >= TimeConst.MIN_PER_DAY - windowMin)
       .map((m) => m - TimeConst.MIN_PER_DAY);
 
     const combined = [...allMins, ...prevOvernight];
@@ -101,7 +104,7 @@ export class WorkerBoardBuilder extends BoardBuilder {
     }
 
     return combined.some((depMin) => {
-      const elapsed = minNow - depMin;
+      const elapsed = minNow - (depMin - leadMin);
       return elapsed >= 1 && elapsed <= windowMin;
     });
   }
@@ -147,7 +150,7 @@ export class WorkerBoardBuilder extends BoardBuilder {
   }
 
   /**
-   * @param {{ apiKey?: string, now?: Date | string | number, fetchImpl?: typeof fetch, timeoutMs?: number, forceFallback?: boolean, includeWeather?: boolean, weatherLocation?: string, tempUnit?: string }} [opts]
+   * @param {{ apiKey?: string, now?: Date | string | number, fetchImpl?: typeof fetch, timeoutMs?: number, forceFallback?: boolean, includeWeather?: boolean, weatherLocation?: string, tempUnit?: string, theme?: string }} [opts]
    */
   async build({
     apiKey = "",
@@ -158,6 +161,7 @@ export class WorkerBoardBuilder extends BoardBuilder {
     includeWeather = true,
     weatherLocation = "",
     tempUnit = TempUnit.FAHRENHEIT,
+    theme = Theme.DARK,
   } = {}) {
     const wxLoc = parseWeatherLocation(weatherLocation, this.station);
     const wxFmt = new WeatherFormatter({
@@ -272,10 +276,15 @@ export class WorkerBoardBuilder extends BoardBuilder {
     const sbFull = this.mergeWithSchedule(sbLive, Direction.SB, nowDate);
     const source = liveOkCount > 0 ? BoardSource.LIVE : BoardSource.SCHEDULE;
     const asOf = this.clock.timeParts(nowParts.minOfDay, this.use24h).full;
+    const dirLabels = directionLabelsForStation(
+      this.station.id,
+      this.clock.isWeekendSchedule(nowParts, this.schedule)
+    );
 
     return {
       station: this.station.name,
       zone: this.station.zone,
+      theme: theme === Theme.LIGHT ? Theme.LIGHT : Theme.DARK,
       source,
       as_of: asOf,
       status_label:
@@ -284,6 +293,7 @@ export class WorkerBoardBuilder extends BoardBuilder {
           : !apiKey || forceFallback
             ? `SCHED · ${asOf}`
             : `OFFLINE · SCHED ${asOf}`,
+      ...dirLabels,
       next_refresh_seconds: this.computeNextRefreshSeconds(nowDate, nbFull, sbFull),
       alert,
       wx,

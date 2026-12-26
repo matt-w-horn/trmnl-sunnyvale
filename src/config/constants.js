@@ -111,19 +111,11 @@ export const StationKey = /* @__PURE__ */ F({
 });
 
 export const SOUTH_OF_SJ_STATIONS = /* @__PURE__ */ F(
-  new Set([
-    "sj_diridon",
-    "tamien",
-    "capitol",
-    "blossom_hill",
-    "morgan_hill",
-    "san_martin",
-    "gilroy",
-  ])
+  new Set("sj_diridon,tamien,capitol,blossom_hill,morgan_hill,san_martin,gilroy".split(","))
 );
 
 export const WEEKDAY_ONLY_STATIONS = /* @__PURE__ */ F(
-  new Set(["college_park", "capitol", "blossom_hill", "morgan_hill", "san_martin", "gilroy"])
+  new Set("college_park,capitol,blossom_hill,morgan_hill,san_martin,gilroy".split(","))
 );
 
 export const WEEKEND_ONLY_STATIONS = /* @__PURE__ */ F(new Set(["broadway"]));
@@ -350,7 +342,9 @@ export const TimeConst = /* @__PURE__ */ F({
 export const BoardLimits = /* @__PURE__ */ F({
   ROW_COUNT: 4,
   DELAY_REPORT_MIN: 3,
-  DEPARTURE_GRACE_MS: 60_000,
+  DEFAULT_LEAD_MIN: 2,
+  MAX_LEAD_MIN: 30,
+  MERGE_DEDUP_MS: 60_000,
   ALERT_MAX_LEN: 78,
   ALERT_TRUNC_LEN: 75,
   RAIN_WARN_PCT: 30,
@@ -405,7 +399,7 @@ export const HttpStatus = /* @__PURE__ */ F({
 export const WorkerLimits = /* @__PURE__ */ F({
   CACHE_MAX_AGE_SEC: 60,
   TIMEOUT_MS: 4000,
-  CRON_WINDOW_MIN: 5,
+  CRON_WINDOW_MIN: 2,
 });
 
 export const FIXED_HOLIDAYS = /* @__PURE__ */ F(

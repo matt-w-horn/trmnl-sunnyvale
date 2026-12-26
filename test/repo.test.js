@@ -678,7 +678,7 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   assert.equal(run1.nb[0].train, "599", "Cold sync must immediately serve newly parsed train 599");
   assert.equal(run1.nb[0].dep, "7:35");
 
-  // 2. Warm hit (+10 min) + pre-polled Open-Meteo input: zero GTFS fetch and zero Open-Meteo fetch
+  // 2. Warm hit (+7 min) + pre-polled Open-Meteo input: zero GTFS fetch and zero Open-Meteo fetch
   const fetchUrls = [];
   const ctxWarm = loadTransformSandbox(
     "caltrain-minimal-focus/src/transform.js",
@@ -686,7 +686,7 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
       fetchUrls.push(String(url));
       return new Response("unexpected", { status: 500 });
     },
-    { fixedIso: "2028-02-03T15:35:00Z" }
+    { fixedIso: "2028-02-03T15:32:00Z" }
   );
   const prePolledWx = {
     current: { temperature_2m: 58.2, weather_code: 0, is_day: 1 },
@@ -1450,6 +1450,76 @@ test("Production hardening in transform.js: Open-Meteo cache & 429 backoff, 511 
     )
   );
   assert.equal(rNight.status_label, "SCHED · 2:15 AM");
+
+  // 4. Stale-direction & min_lead_min custom setting in transform.js + settings.yml
+  const yml = fs.readFileSync(path.join(ROOT, "caltrain-minimal-focus/src/settings.yml"), "utf8");
+  assert.match(yml, /keyname:\s+min_lead_min\b/, "settings.yml must expose min_lead_min setting");
+  const ctxLead = loadWithWarn(async (url) => {
+    if (String(url).includes("stopCode=70221")) {
+      return new Response(
+        JSON.stringify({
+          ServiceDelivery: {
+            StopMonitoringDelivery: {
+              MonitoredStopVisit: [
+                {
+                  MonitoredVehicleJourney: {
+                    LineRef: "Local Weekend",
+                    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: "659" },
+                    DestinationName: "San Francisco",
+                    MonitoredCall: {
+                      AimedDepartureTime: "2026-12-26T05:41:00Z",
+                      ExpectedDepartureTime: "2026-12-26T05:41:06Z",
+                    },
+                  },
+                },
+                {
+                  MonitoredVehicleJourney: {
+                    LineRef: "Local Weekend",
+                    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: "661" },
+                    DestinationName: "San Francisco",
+                    MonitoredCall: {
+                      AimedDepartureTime: "2026-12-26T06:11:00Z",
+                      ExpectedDepartureTime: "2026-12-26T06:11:06Z",
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response("offline", { status: 503 });
+  }, "2026-12-26T05:39:30Z"); // 9:39:30 PM PST (1m36s before 659)
+
+  const rDefaultLead = JSON.parse(
+    JSON.stringify(
+      await ctxLead.run({
+        trmnl: { plugin_settings: { custom_fields_values: { api_key: "good-key" } } },
+      })
+    )
+  );
+  assert.equal(
+    rDefaultLead.nb[0].train,
+    "661",
+    "Default 2m lead time must roll 9:41 PM train off hero at 9:39:30 PM"
+  );
+
+  const rZeroLead = JSON.parse(
+    JSON.stringify(
+      await ctxLead.run({
+        trmnl: {
+          plugin_settings: { custom_fields_values: { api_key: "good-key", min_lead_min: "0" } },
+        },
+      })
+    )
+  );
+  assert.equal(
+    rZeroLead.nb[0].train,
+    "659",
+    "Explicit min_lead_min=0 must keep train 1m36s in the future"
+  );
 });
 
 test("Every preview image referenced in README.md exists and is an 800x480 PNG", () => {
