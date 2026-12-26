@@ -3,7 +3,6 @@
 import {
   ApiEndpoint,
   BoardLimits,
-  GtfsCacheState,
   GtfsFeedConfig,
   GtfsSource,
   HttpStatus,
@@ -13,7 +12,6 @@ import { GtfsScheduleParser } from "./parser.js";
 
 /**
  * @typedef {import("../config/constants.js").GtfsSourceValue} GtfsSourceValue
- * @typedef {import("../config/constants.js").GtfsCacheStateValue} GtfsCacheStateValue
  * @typedef {import("../config/stations.js").ResolvedWaypoints} ResolvedWaypoints
  * @typedef {import("./parser.js").ScheduleData} ScheduleData
  * @typedef {import("./cache.js").AnyTrmnlState} AnyTrmnlState
@@ -138,7 +136,7 @@ export class GtfsSyncClient {
 
   /**
    * @param {{ gtfsRes: PromiseSettledResult<any> | undefined, cachedSchedule: ScheduleData | null, activeSchedule: ScheduleData, nowSec: number, todayYmd: string }} params
-   * @returns {Promise<{ activeSchedule: ScheduleData, nextState: AnyTrmnlState | null, gtfsCache: GtfsCacheStateValue }>}
+   * @returns {Promise<{ activeSchedule: ScheduleData, nextState: AnyTrmnlState | null }>}
    */
   async applySyncResult({ gtfsRes, cachedSchedule, activeSchedule, nowSec, todayYmd }) {
     /** @returns {AnyTrmnlState} */
@@ -154,11 +152,7 @@ export class GtfsSyncClient {
           String(gtfsRes.reason?.message || gtfsRes.reason)
         );
       }
-      return {
-        activeSchedule,
-        nextState: backoffState(),
-        gtfsCache: cachedSchedule ? GtfsCacheState.WARM : GtfsCacheState.STATIC,
-      };
+      return { activeSchedule, nextState: backoffState() };
     }
 
     const val = /** @type {GtfsFetchResult} */ (gtfsRes.value);
@@ -167,7 +161,6 @@ export class GtfsSyncClient {
         return {
           activeSchedule,
           nextState: { ...this.#prevState, ok_at: nowSec, try_at: nowSec },
-          gtfsCache: GtfsCacheState.NOT_MODIFIED,
         };
       }
       const upgraded = await this.#cache.pack(cachedSchedule, {
@@ -184,7 +177,6 @@ export class GtfsSyncClient {
           (this.#prevState
             ? { ...this.#prevState, ok_at: nowSec, try_at: nowSec }
             : backoffState()),
-        gtfsCache: GtfsCacheState.NOT_MODIFIED,
       };
     }
 
@@ -198,15 +190,7 @@ export class GtfsSyncClient {
           lm: val.lm,
           src: val.src,
         });
-        return {
-          activeSchedule: parsed,
-          nextState: packed || backoffState(),
-          gtfsCache: packed
-            ? GtfsCacheState.SYNCED
-            : cachedSchedule
-              ? GtfsCacheState.WARM
-              : GtfsCacheState.STATIC,
-        };
+        return { activeSchedule: parsed, nextState: packed || backoffState() };
       } catch (err) {
         if (typeof console !== "undefined") {
           console.warn(
@@ -214,18 +198,10 @@ export class GtfsSyncClient {
             String(/** @type {Error} */ (err)?.message || err)
           );
         }
-        return {
-          activeSchedule,
-          nextState: backoffState(),
-          gtfsCache: cachedSchedule ? GtfsCacheState.WARM : GtfsCacheState.STATIC,
-        };
+        return { activeSchedule, nextState: backoffState() };
       }
     }
 
-    return {
-      activeSchedule,
-      nextState: backoffState(),
-      gtfsCache: cachedSchedule ? GtfsCacheState.WARM : GtfsCacheState.STATIC,
-    };
+    return { activeSchedule, nextState: backoffState() };
   }
 }

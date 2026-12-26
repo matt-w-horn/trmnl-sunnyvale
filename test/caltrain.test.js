@@ -2246,6 +2246,445 @@ test("Stale-direction & lead-time regressions: exact-second cutoff, departed sta
   }
 });
 
+test("Sub-3-minute 511 GPS wobble across minute boundaries snaps displayed times to AimedDepartureTime", () => {
+  const board = new BoardBuilder();
+  const nowMs = Date.parse("2026-12-24T15:25:00Z"); // 7:25 AM PST
+
+  const pollA = board.parseStopMonitoring(
+    make511Payload([
+      makeVisit({
+        train: "507",
+        lineRef: "Express",
+        aimed: "2026-12-24T15:32:00Z",
+        expected: "2026-12-24T15:32:50Z", // +50s (rawDelayMin = 1 < 3)
+      }),
+      makeVisit({
+        train: "111",
+        lineRef: "Local Weekday",
+        aimed: "2026-12-24T15:42:00Z",
+        expected: "2026-12-24T15:42:10Z",
+      }),
+    ]),
+    "nb",
+    nowMs
+  );
+  const pollB = board.parseStopMonitoring(
+    make511Payload([
+      makeVisit({
+        train: "507",
+        lineRef: "Express",
+        aimed: "2026-12-24T15:32:00Z",
+        expected: "2026-12-24T15:33:15Z", // +1m15s crosses :33 boundary, still < 3m jitter
+      }),
+      makeVisit({
+        train: "111",
+        lineRef: "Local Weekday",
+        aimed: "2026-12-24T15:42:00Z",
+        expected: "2026-12-24T15:41:45Z", // -15s crosses :41 boundary, still < 3m jitter
+      }),
+    ]),
+    "nb",
+    nowMs + 60_000
+  );
+
+  const mergedA = BoardBuilder.cleanMinimalRows(
+    board.mergeWithSchedule(pollA, "nb", new Date(nowMs))
+  );
+  const mergedB = BoardBuilder.cleanMinimalRows(
+    board.mergeWithSchedule(pollB, "nb", new Date(nowMs + 60_000))
+  );
+  assert.equal(mergedA[0].dep, "7:32");
+  assert.equal(mergedB[0].dep, "7:32", "Sub-3m GPS wobble across :33 must stay snapped to 7:32");
+  assert.equal(mergedB[1].dep_short, "7:42a", "Sub-3m early GPS wobble must stay snapped to 7:42a");
+  assert.deepEqual(
+    mergedB,
+    mergedA,
+    "Cleaned NB rows must be byte-identical across sub-3m GPS wobbles"
+  );
+
+  // Real >= 3m delay (+2m35s rounds to 3m) immediately shifts displayed dep, track_stops, and arr_line
+  const pollDelayed = board.parseStopMonitoring(
+    make511Payload([
+      makeVisit({
+        train: "507",
+        lineRef: "Express",
+        aimed: "2026-12-24T15:32:00Z",
+        expected: "2026-12-24T15:34:35Z",
+      }),
+    ]),
+    "nb",
+    nowMs
+  );
+  assert.equal(pollDelayed[0].delay, 3);
+  assert.equal(pollDelayed[0].dep, "7:34");
+  assert.match(pollDelayed[0].hero_sub, /late \+3 min/);
+});
+
+test("Refresh deduplication freezes status_label on clock-only polls, piggybacks minor weather, and refreshes on real changes", async () => {
+  const reverseKeysDeep = (val) => {
+    if (!val || typeof val !== "object") return val;
+    if (Array.isArray(val)) return val.map(reverseKeysDeep);
+    return Object.fromEntries(
+      Object.keys(val)
+        .reverse()
+        .map((k) => [k, reverseKeysDeep(val[k])])
+    );
+  };
+  const stripState = ({ trmnl_state: _s, ...rest }) => rest;
+
+  const makeWxJson = ({
+    temp = 54.2,
+    feels = 53.0,
+    code = 1,
+    isDay = 1,
+    high = 64.0,
+    low = 44.0,
+    rainMax = 10,
+    hourlyRain = 10,
+    date = "2026-12-24",
+    hm = "10:05",
+  } = {}) =>
+    JSON.stringify({
+      current: {
+        time: `${date}T${hm}`,
+        temperature_2m: temp,
+        apparent_temperature: feels,
+        weather_code: code,
+        is_day: isDay,
+      },
+      hourly: {
+        time: Array.from({ length: 24 }, (_, h) => `${date}T${String(h).padStart(2, "0")}:00`),
+        temperature_2m: Array.from({ length: 24 }, (_, h) => 46 + (h <= 14 ? h : 28 - h)),
+        precipitation_probability: Array(24).fill(hourlyRain),
+        weather_code: Array(24).fill(code),
+      },
+      daily: {
+        temperature_2m_max: [high],
+        temperature_2m_min: [low],
+        precipitation_probability_max: [rainMax],
+        sunset: [`${date}T16:55`],
+        sunrise: [`${date}T07:20`, "2026-12-25T07:20"],
+      },
+    });
+
+  let currentWx = makeWxJson();
+  let nbVisits = [
+    makeVisit({
+      train: "119",
+      lineRef: "Local Weekday",
+      aimed: "2026-12-24T18:42:00Z", // 10:42 AM PST
+      expected: "2026-12-24T18:42:15Z",
+    }),
+  ];
+  let sbVisits = [
+    makeVisit({
+      train: "118",
+      lineRef: "Local Weekday",
+      dest: "San Jose Diridon",
+      aimed: "2026-12-24T18:58:00Z", // 10:58 AM PST
+      expected: "2026-12-24T18:58:10Z",
+    }),
+  ];
+  let alertEntities = [];
+  let sf511Status = 200;
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("trilliumtransit.com") || u.includes("datafeeds")) {
+      return new Response("skip-gtfs", { status: 503 });
+    }
+    if (u.includes("open-meteo.com")) return new Response(currentWx, { status: 200 });
+    if (sf511Status !== 200) return new Response("err", { status: sf511Status });
+    if (u.includes("stopCode=70221"))
+      return new Response(make511Payload(nbVisits), { status: 200 });
+    if (u.includes("stopCode=70222"))
+      return new Response(make511Payload(sbVisits), { status: 200 });
+    if (u.includes("servicealerts")) {
+      return new Response(JSON.stringify({ Entities: alertEntities }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    const poll = async (iso, prevMerge, state, extraFields = {}) =>
+      run({
+        trmnl: {
+          system: { timestamp_utc: Math.floor(Date.parse(iso) / 1000) },
+          state: state || {},
+          ...(prevMerge !== undefined ? { previous_merge_variables: prevMerge } : {}),
+          plugin_settings: {
+            custom_fields_values: { api_key: "live-key", ...extraFields },
+          },
+        },
+      });
+
+    // 1. Initial render at 10:05 AM PST
+    const r1 = await poll("2026-12-24T18:05:00Z", undefined, {});
+    assert.equal(r1.status_label, "Live · 10:05 AM");
+    assert.equal(r1.gtfs_cache, undefined);
+
+    // 2. +5 min (10:10 AM) with Postgres JSONB key-reordered previous_merge_variables + sub-3m GPS wobble:
+    // Must reuse previous_merge_variables and keep "Live · 10:05 AM"!
+    nbVisits = [
+      makeVisit({
+        train: "119",
+        lineRef: "Local Weekday",
+        aimed: "2026-12-24T18:42:00Z",
+        expected: "2026-12-24T18:43:10Z", // +1m10s wobble across :43
+      }),
+    ];
+    const reorderedPrev = reverseKeysDeep(stripState(r1));
+    const r2 = await poll("2026-12-24T18:10:00Z", reorderedPrev, r1.trmnl_state);
+    assert.equal(r2.status_label, "Live · 10:05 AM", "Clock-only poll must freeze status_label");
+    assert.deepEqual(stripState(r2), reorderedPrev, "Must return exact previous_merge_variables");
+
+    // 3. Force Refresh (previous_merge_variables = {}) immediately updates timestamp
+    const rForce = await poll("2026-12-24T18:10:00Z", {}, r2.trmnl_state);
+    assert.equal(rForce.status_label, "Live · 10:10 AM");
+
+    // 4. Minor weather drift (+2°F: 54° -> 56°, sparkline hour step to 11:00 AM) at +35m (10:45 AM? Wait: before 10:40 AM lead cutoff, test at 10:36 AM with expired wx cache):
+    currentWx = makeWxJson({ temp: 56.1, feels: 55.0, hm: "10:36" });
+    const expiredWxState = {
+      ...rForce.trmnl_state,
+      wx: { ...rForce.trmnl_state.wx, at: Math.floor(Date.parse("2026-12-24T18:00:00Z") / 1000) },
+    };
+    const rPiggy = await poll("2026-12-24T18:36:00Z", stripState(rForce), expiredWxState);
+    assert.equal(
+      rPiggy.status_label,
+      "Live · 10:10 AM",
+      "Minor +2° weather drift (<3°, <2h) must hold & piggyback without redrawing"
+    );
+    assert.equal(rPiggy.wx.now, "54°", "Displayed merge_variables stay unchanged");
+    assert.equal(
+      rPiggy.trmnl_state.wx.at,
+      Math.floor(Date.parse("2026-12-24T18:36:00Z") / 1000),
+      "Background trmnl_state.wx cache MUST still update on skipped render"
+    );
+
+    // 5. Delay >= 3m (+5 min on 119) at 10:37 AM triggers immediate redraw AND flushes piggybacked 56° weather!
+    nbVisits = [
+      makeVisit({
+        train: "119",
+        lineRef: "Local Weekday",
+        aimed: "2026-12-24T18:42:00Z",
+        expected: "2026-12-24T18:47:00Z",
+      }),
+    ];
+    const rDelay = await poll("2026-12-24T18:37:00Z", stripState(rPiggy), rPiggy.trmnl_state);
+    assert.equal(rDelay.status_label, "Live · 10:37 AM", "Real delay must refresh immediately");
+    assert.equal(rDelay.nb[0].delay, 5);
+    assert.equal(rDelay.wx.now, "56°", "Deferred weather update piggybacks onto transit refresh");
+
+    // 6. Major weather change (>= 3° jump: 56° -> 59°) refreshes immediately even without train changes
+    currentWx = makeWxJson({ temp: 59.2, hm: "10:38" });
+    const expiredWxState2 = {
+      ...rDelay.trmnl_state,
+      wx: { ...rDelay.trmnl_state.wx, at: 1 },
+    };
+    const rMajorTemp = await poll("2026-12-24T18:38:00Z", stripState(rDelay), expiredWxState2);
+    assert.equal(rMajorTemp.status_label, "Live · 10:38 AM");
+    assert.equal(rMajorTemp.wx.now, "59°");
+
+    // 7. Rain warning threshold crossing (10% -> 35%, icon cloudy -> rain) refreshes immediately
+    currentWx = makeWxJson({ temp: 59.2, code: 61, rainMax: 35, hourlyRain: 35, hm: "10:39" });
+    const rMajorRain = await poll("2026-12-24T18:39:00Z", stripState(rMajorTemp), {
+      ...rMajorTemp.trmnl_state,
+      wx: { ...rMajorTemp.trmnl_state.wx, at: 1 },
+    });
+    assert.equal(rMajorRain.status_label, "Live · 10:39 AM");
+    assert.equal(rMajorRain.wx.icon, "rain");
+    assert.equal(rMajorRain.wx.rain_warn, true);
+
+    // 8. Service alert activation refreshes immediately even when trains & weather are unchanged
+    alertEntities = [
+      {
+        Id: "CT_sig",
+        Alert: {
+          ActivePeriods: [],
+          InformedEntities: [{ AgencyId: "CT" }],
+          Effect: 3,
+          HeaderText: {
+            Translations: [
+              { Text: "Signal issue near Santa Clara: delays up to 15 min.", Language: "en" },
+            ],
+          },
+        },
+      },
+    ];
+    const rAlert = await poll(
+      "2026-12-24T18:40:00Z",
+      stripState(rMajorRain),
+      rMajorRain.trmnl_state
+    );
+    assert.equal(rAlert.status_label, "Live · 10:40 AM");
+    assert.equal(rAlert.alert.active, true);
+
+    // 9. Overnight 2-hour piggyback cap vs zero-change silence:
+    // At 1:15 AM (no live trains, calm SCHED), if NOTHING changes at all (even after 3 hours at 4:15 AM), zero redraws!
+    alertEntities = [];
+    nbVisits = [];
+    sbVisits = [];
+    currentWx = makeWxJson({
+      temp: 45.0,
+      feels: 45.0,
+      code: 0,
+      isDay: 0,
+      date: "2026-12-25",
+      hm: "01:15",
+    });
+    const rNight1 = await poll("2026-12-25T09:15:00Z", undefined, {});
+    assert.equal(rNight1.status_label, "SCHED · 1:15 AM");
+
+    const rNight415 = await poll("2026-12-25T12:15:00Z", stripState(rNight1), {
+      ...rNight1.trmnl_state,
+      wx: { ...rNight1.trmnl_state.wx, at: 1 },
+    });
+    assert.equal(
+      rNight415.status_label,
+      "SCHED · 1:15 AM",
+      "Even 3h later overnight, 100% identical trains + weather must NOT flash just for the clock"
+    );
+
+    // If minor 1° temp drift occurs (45° -> 44°), it holds at +60m (2:15 AM) and flushes at +120m (3:15 AM)
+    currentWx = makeWxJson({
+      temp: 44.0,
+      feels: 44.0,
+      code: 0,
+      isDay: 0,
+      date: "2026-12-25",
+      hm: "02:15",
+    });
+    const rNight215 = await poll("2026-12-25T10:15:00Z", stripState(rNight1), {
+      ...rNight1.trmnl_state,
+      wx: { ...rNight1.trmnl_state.wx, at: 1 },
+    });
+    assert.equal(rNight215.status_label, "SCHED · 1:15 AM", "Minor 1° drift holds at +60m");
+
+    const rNight315 = await poll("2026-12-25T11:15:00Z", stripState(rNight215), {
+      ...rNight215.trmnl_state,
+      wx: { ...rNight215.trmnl_state.wx, at: 1 },
+    });
+    assert.equal(rNight315.status_label, "SCHED · 3:15 AM", "Minor 1° drift flushes at 2h cap");
+    assert.equal(rNight315.wx.now, "44°");
+
+    // 10. Status-prefix transition (SCHED -> BAD 511 KEY) refreshes immediately even when schedule rows match
+    sf511Status = 401;
+    const rAuthErr = await poll(
+      "2026-12-25T11:20:00Z",
+      stripState(rNight315),
+      rNight315.trmnl_state
+    );
+    assert.equal(rAuthErr.status_label, "BAD 511 KEY · 3:20 AM");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("Chained 24-hour 5-minute polling simulation (weekday + weekend) eliminates 100% of clock-only redraws with zero stale hero trains", async () => {
+  const makeSteadyWx = (date) =>
+    JSON.stringify({
+      current: {
+        time: `${date}T00:00`,
+        temperature_2m: 54.0,
+        apparent_temperature: 54.0,
+        weather_code: 2,
+        is_day: 1,
+      },
+      hourly: {
+        time: Array.from({ length: 24 }, (_, h) => `${date}T${String(h).padStart(2, "0")}:00`),
+        temperature_2m: Array.from(
+          { length: 24 },
+          (_, h) => 48 + Math.round(Math.sin((h / 24) * Math.PI) * 10)
+        ),
+        precipitation_probability: Array(24).fill(5),
+        weather_code: Array(24).fill(2),
+      },
+      daily: {
+        temperature_2m_max: [58],
+        temperature_2m_min: [48],
+        precipitation_probability_max: [5],
+        sunset: [`${date}T16:55`],
+        sunrise: [`${date}T07:20`, `${date}T07:20`],
+      },
+    });
+
+  let activeWx = makeSteadyWx("2026-12-23");
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("open-meteo.com")) return new Response(activeWx, { status: 200 });
+    return new Response("offline", { status: 503 });
+  };
+
+  try {
+    const checkBoard = new BoardBuilder();
+    for (const { label, date, maxRedraws } of [
+      { label: "weekday", date: "2026-12-23", maxRedraws: 92 },
+      { label: "weekend", date: "2026-12-26", maxRedraws: 70 },
+    ]) {
+      activeWx = makeSteadyWx(date);
+      const startMs = Date.parse(`${date}T00:00:00-08:00`);
+      let prevMerge;
+      let state = {};
+      let redraws = 0;
+      let overnightRedraws = 0;
+      let clockOnlyRedraws = 0;
+
+      for (let tick = 0; tick < 288; tick++) {
+        const nowMs = startMs + tick * 5 * 60_000;
+        const out = await run({
+          trmnl: {
+            system: { timestamp_utc: Math.floor(nowMs / 1000) },
+            state,
+            ...(prevMerge ? { previous_merge_variables: prevMerge } : {}),
+            plugin_settings: { custom_fields_values: {} },
+          },
+        });
+        const { trmnl_state: nextSt, ...mergeOnly } = out;
+        if (nextSt) state = nextSt;
+
+        if (!prevMerge || JSON.stringify(mergeOnly) !== JSON.stringify(prevMerge)) {
+          if (
+            prevMerge &&
+            JSON.stringify(mergeOnly.nb) === JSON.stringify(prevMerge.nb) &&
+            JSON.stringify(mergeOnly.sb) === JSON.stringify(prevMerge.sb) &&
+            JSON.stringify(mergeOnly.wx) === JSON.stringify(prevMerge.wx)
+          ) {
+            clockOnlyRedraws += 1;
+          }
+          redraws += 1;
+          // Ticks 16..56 = 01:20 AM .. 04:40 AM PST (after last 1:08 AM SB train, before 4:57 AM NB train)
+          if (tick >= 16 && tick <= 56) overnightRedraws += 1;
+        }
+        prevMerge = mergeOnly;
+
+        // Invariant: displayed NB[0] and SB[0] must ALWAYS match a fresh uncached computation!
+        const freshNb = checkBoard.getScheduledDepartures("nb", new Date(nowMs), 4);
+        const freshSb = checkBoard.getScheduledDepartures("sb", new Date(nowMs), 4);
+        assert.equal(
+          mergeOnly.nb[0].train,
+          freshNb[0].train,
+          `${label} stale NB hero at tick ${tick}`
+        );
+        assert.equal(
+          mergeOnly.sb[0].train,
+          freshSb[0].train,
+          `${label} stale SB hero at tick ${tick}`
+        );
+      }
+
+      assert.equal(clockOnlyRedraws, 0, `${label}: expected 0 clock-only redraws`);
+      assert.equal(overnightRedraws, 0, `${label}: expected 0 overnight redraws (1:20-4:40 AM)`);
+      assert.ok(
+        redraws <= maxRedraws,
+        `${label}: expected <= ${maxRedraws} redraws across 288 ticks, got ${redraws}`
+      );
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 test("LIVE Trillium GTFS zip integration test (runs when API_511_KEY or LIVE_GTFS is set)", async (t) => {
   if (!process.env.API_511_KEY && !process.env.LIVE_GTFS) {
     t.skip("Set API_511_KEY or LIVE_GTFS=1 to run live Trillium GTFS integration test");

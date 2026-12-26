@@ -95,8 +95,8 @@ test("caltrain-minimal-focus/src/transform.js bundle is up to date with src/ and
   );
   const byteLen = Buffer.byteLength(committed, "utf8");
   assert.ok(
-    byteLen < 58_000,
-    `transform.js bundle (${byteLen}B) exceeds 58KB safety cap for TRMNL upload`
+    byteLen < 60_500,
+    `transform.js bundle (${byteLen}B) exceeds 60.5KB safety cap (TRMNL limit 64KB)`
   );
   const esbuildBin = path.join(ROOT, "node_modules/.bin/esbuild");
   const rebuilt = execFileSync(
@@ -681,7 +681,7 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   );
   const run1 = JSON.parse(JSON.stringify(await ctxCold.run({ trmnl: { state: {} } })));
   assert.equal(gtfsCalls, 1);
-  assert.equal(run1.gtfs_cache, "synced");
+  assert.equal(run1.gtfs_cache, undefined, "gtfs_cache must be omitted from merge_variables");
   assert.ok(run1.trmnl_state, "Expected trmnl_state to be returned");
   assert.equal(run1.trmnl_state.v, 2);
   assert.equal(run1.trmnl_state.etag, '"v2028"');
@@ -717,7 +717,7 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
     [],
     "Warm cache + pre-polled Open-Meteo must make zero network calls"
   );
-  assert.equal(run2.gtfs_cache, "warm");
+  assert.equal(run2.gtfs_cache, undefined);
   assert.deepEqual(run2.trmnl_state, run1.trmnl_state);
   assert.equal(run2.wx.ok, true);
   assert.equal(run2.wx.now, "58°");
@@ -740,7 +740,6 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   );
   const run3 = JSON.parse(JSON.stringify(await ctx304.run({ trmnl: { state: run2.trmnl_state } })));
   assert.equal(gtfsCalls, 1);
-  assert.equal(run3.gtfs_cache, "304");
   assert.equal(lastGtfsHeaders["If-None-Match"], '"v2028"');
   assert.ok(run3.trmnl_state.ok_at > run2.trmnl_state.ok_at);
   assert.equal(run3.nb[0].train, "599", "304 must preserve cached 2028 schedule");
@@ -759,7 +758,6 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   const run4 = JSON.parse(
     JSON.stringify(await ctxCorrupt.run({ trmnl: { state: run3.trmnl_state } }))
   );
-  assert.equal(run4.gtfs_cache, "warm");
   assert.equal(
     run4.trmnl_state.z,
     run3.trmnl_state.z,
@@ -803,7 +801,6 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   );
   assert.equal(sf511Hit, true, "Must fall back to 511 datafeeds when Trillium fails");
   assert.equal(sf511Headers["If-None-Match"], undefined, "Must not send Trillium ETag to 511");
-  assert.equal(run5.gtfs_cache, "synced");
   assert.equal(run5.trmnl_state.src, "511");
   assert.equal(run5.trmnl_state.etag, '"511-v2028"');
 
@@ -824,7 +821,7 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   const run6 = JSON.parse(
     JSON.stringify(await ctxHuge.run({ trmnl: { state: run5.trmnl_state } }))
   );
-  assert.equal(run6.gtfs_cache, "warm");
+  assert.ok(run6.trmnl_state.try_at > run5.trmnl_state.try_at);
   assert.equal(run6.trmnl_state.z, run5.trmnl_state.z, "Oversized zip must preserve prior cache");
 
   // 7. Legacy v1 state upgrades cleanly in-place to v2 on 304 Not Modified
@@ -856,7 +853,6 @@ test("caltrain-minimal-focus transform.js manages trmnl_state GTFS cold sync, wa
   const run7 = JSON.parse(
     JSON.stringify(await ctxV1Upgrade.run({ trmnl: { state: legacyV1State } }))
   );
-  assert.equal(run7.gtfs_cache, "304");
   assert.equal(run7.trmnl_state.v, 2, "304 on legacy v1 cache must upgrade state in-place to v2");
   assert.ok(typeof run7.trmnl_state.z === "string" && run7.trmnl_state.z.length > 0);
 });
@@ -1530,6 +1526,53 @@ test("Production hardening in transform.js: Open-Meteo cache & 429 backoff, 511 
     rZeroLead.nb[0].train,
     "659",
     "Explicit min_lead_min=0 must keep train 1m36s in the future"
+  );
+
+  // 5. Bundled transform.js freezes status_label when previous_merge_variables is unchanged
+  const { trmnl_state: prevLeadSt, ...prevLeadMerge } = rDefaultLead;
+  const ctxLeadNext = loadWithWarn(async (url) => {
+    if (String(url).includes("stopCode=70221")) {
+      return new Response(
+        JSON.stringify({
+          ServiceDelivery: {
+            StopMonitoringDelivery: {
+              MonitoredStopVisit: [
+                {
+                  MonitoredVehicleJourney: {
+                    LineRef: "Local Weekend",
+                    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: "661" },
+                    DestinationName: "San Francisco",
+                    MonitoredCall: {
+                      AimedDepartureTime: "2026-12-26T06:11:00Z",
+                      ExpectedDepartureTime: "2026-12-26T06:11:48Z", // sub-3m wobble
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response("offline", { status: 503 });
+  }, "2026-12-26T05:44:30Z"); // +5 min later (9:44:30 PM PST)
+  const rFrozen = JSON.parse(
+    JSON.stringify(
+      await ctxLeadNext.run({
+        trmnl: {
+          state: prevLeadSt,
+          previous_merge_variables: prevLeadMerge,
+          plugin_settings: { custom_fields_values: { api_key: "good-key" } },
+        },
+      })
+    )
+  );
+  const { trmnl_state: _fs, ...frozenMerge } = rFrozen;
+  assert.deepEqual(
+    frozenMerge,
+    prevLeadMerge,
+    "Bundled transform.js must preserve identical merge_variables across unchanged 5m poll"
   );
 });
 

@@ -12,12 +12,12 @@ import {
   BoardSource,
   Direction,
   FetchJobKind,
-  GtfsCacheState,
   GtfsFeedConfig,
   HttpStatus,
   StationKey,
   TempUnit,
   Theme,
+  TimeConst,
   TimeFormat,
 } from "../config/constants.js";
 import { SCHEDULE } from "../config/schedule.js";
@@ -32,7 +32,6 @@ import { GtfsSyncClient } from "../gtfs/sync.js";
 
 /**
  * @typedef {import("../config/constants.js").FetchJobKindValue} FetchJobKindValue
- * @typedef {import("../config/constants.js").GtfsCacheStateValue} GtfsCacheStateValue
  * @typedef {import("../config/stations.js").ResolvedStation} ResolvedStation
  * @typedef {import("../config/stations.js").ResolvedWaypoints} ResolvedWaypoints
  * @typedef {import("../gtfs/parser.js").ScheduleData} ScheduleData
@@ -384,6 +383,109 @@ export class PluginRunner {
     return `OFFLINE · SCHED ${asOf}`;
   }
 
+  /**
+   * Key-order-independent structural equality (immune to Postgres JSONB key reordering).
+   * @param {any} a
+   * @param {any} b
+   * @returns {boolean}
+   */
+  static #deepEqual(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    const arrA = Array.isArray(a);
+    if (arrA !== Array.isArray(b)) return false;
+    if (arrA) return a.length === b.length && a.every((v, i) => PluginRunner.#deepEqual(v, b[i]));
+    const ka = Object.keys(a);
+    return (
+      ka.length === Object.keys(b).length &&
+      ka.every((k) => Object.hasOwn(b, k) && PluginRunner.#deepEqual(a[k], b[k]))
+    );
+  }
+
+  /**
+   * Splits a status_label ("Live · 10:25 PM" / "OFFLINE · SCHED 22:25") into its mode prefix,
+   * clock format, and minute-of-day so clock ticks alone never look like status transitions.
+   * @param {unknown} label
+   */
+  static #parseStatusTag(label) {
+    const m =
+      typeof label === "string" ? label.match(/^(.*?)\s*(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/) : null;
+    if (!m) return null;
+    let h = Number(m[2]);
+    const min = Number(m[3]);
+    const mer = m[4] || "";
+    if (min > 59 || (mer ? h < 1 || h > 12 : h > 23)) return null;
+    if (mer) h = (h % 12) + (mer === "PM" ? 12 : 0);
+    return { prefix: m[1].trim(), minOfDay: h * 60 + min, is24h: !mer };
+  }
+
+  /**
+   * Determines whether a weather-only change is substantial enough to redraw immediately
+   * without waiting to piggyback on the next train departure.
+   * @param {any} prevWx
+   * @param {WeatherPayload} nextWx
+   * @param {boolean} wxSettingChanged
+   */
+  static #isMajorWxChange(prevWx, nextWx, wxSettingChanged) {
+    if (!prevWx || typeof prevWx !== "object" || wxSettingChanged) return true;
+    if (
+      Boolean(prevWx.ok) !== Boolean(nextWx.ok) ||
+      prevWx.date_label !== nextWx.date_label ||
+      prevWx.icon !== nextWx.icon ||
+      Boolean(prevWx.rain_warn) !== Boolean(nextWx.rain_warn)
+    ) {
+      return true;
+    }
+    const bigShift = (
+      /** @type {unknown} */ a,
+      /** @type {unknown} */ b,
+      /** @type {number} */ d
+    ) => {
+      const na = Number.parseInt(String(a ?? ""), 10);
+      const nb = Number.parseInt(String(b ?? ""), 10);
+      return (
+        Number.isFinite(na) !== Number.isFinite(nb) ||
+        (Number.isFinite(na) && Math.abs(nb - na) >= d)
+      );
+    };
+    return (
+      bigShift(prevWx.now, nextWx.now, BoardLimits.WX_REFRESH_TEMP_DELTA) ||
+      bigShift(prevWx.high, nextWx.high, BoardLimits.WX_REFRESH_TEMP_DELTA) ||
+      bigShift(prevWx.low, nextWx.low, BoardLimits.WX_REFRESH_TEMP_DELTA) ||
+      bigShift(prevWx.rain_peak_label, nextWx.rain_peak_label, BoardLimits.WX_REFRESH_RAIN_DELTA)
+    );
+  }
+
+  /**
+   * Returns true when transit/alert/config state is identical to previous_merge_variables and
+   * weather is either unchanged or only has minor drift (<2h old) that can piggyback later.
+   * @param {Record<string, any> | null} prevMerge
+   * @param {Record<string, any>} nextOut
+   * @param {number} nowMinOfDay
+   * @param {boolean} wxSettingChanged
+   */
+  static #shouldReusePrevious(prevMerge, nextOut, nowMinOfDay, wxSettingChanged) {
+    if (!prevMerge) return false;
+    const { trmnl_state: _ps, status_label: prevStatus, wx: prevWx, ...prevTransit } = prevMerge;
+    const { trmnl_state: _ns, status_label: nextStatus, wx: nextWx, ...nextTransit } = nextOut;
+    const prevTag = PluginRunner.#parseStatusTag(prevStatus);
+    const nextTag = PluginRunner.#parseStatusTag(nextStatus);
+    if (
+      !prevTag ||
+      !nextTag ||
+      prevTag.prefix !== nextTag.prefix ||
+      prevTag.is24h !== nextTag.is24h
+    ) {
+      return false;
+    }
+    if (!PluginRunner.#deepEqual(prevTransit, nextTransit)) return false;
+    if (PluginRunner.#deepEqual(prevWx, nextWx)) return true;
+    if (PluginRunner.#isMajorWxChange(prevWx, nextWx, wxSettingChanged)) return false;
+    const elapsedMin =
+      (nowMinOfDay - prevTag.minOfDay + TimeConst.MIN_PER_DAY) % TimeConst.MIN_PER_DAY;
+    return elapsedMin < BoardLimits.WX_PIGGYBACK_MAX_MIN;
+  }
+
   async execute() {
     const deadlineMs = Date.now() + BoardLimits.RUN_DEADLINE_MS;
     const nowDate = this.#resolveNowDate();
@@ -408,8 +510,6 @@ export class PluginRunner {
       cachedSchedule || (station.id === StationKey.SUNNYVALE ? SCHEDULE : emptySchedule);
     /** @type {AnyTrmnlState | null} */
     let nextState = cachedSchedule ? prevState : null;
-    /** @type {GtfsCacheStateValue} */
-    let gtfsCache = cachedSchedule ? GtfsCacheState.WARM : GtfsCacheState.STATIC;
 
     const keyTag = apiKey ? PluginRunner.#keyTag(apiKey) : "";
     const prev511Bo = prevState?.k511_bo;
@@ -438,6 +538,7 @@ export class PluginRunner {
     const hasPolledWx = Boolean(this.#input?.current && this.#input?.daily);
     const wxKey = `${wxLoc.lat.toFixed(3)},${wxLoc.lon.toFixed(3)}|${tempUnit}|${use24h ? 1 : 0}`;
     const rawCachedWx = prevState?.wx;
+    const wxSettingChanged = Boolean(rawCachedWx?.k && rawCachedWx.k !== wxKey);
     const cachedWx = rawCachedWx && rawCachedWx.k === wxKey && rawCachedWx.r ? rawCachedWx : null;
     const wxAge = cachedWx ? nowSec - Number(cachedWx.at || 0) : Number.POSITIVE_INFINITY;
     const wxFresh = Boolean(cachedWx && wxAge >= 0 && wxAge < GtfsFeedConfig.WX_CACHE_TTL_SEC);
@@ -464,7 +565,7 @@ export class PluginRunner {
     for (let idx = 0; idx < jobs.length; idx++) results.set(jobs[idx].kind, settled[idx]);
 
     if (needGtfsSync) {
-      ({ activeSchedule, nextState, gtfsCache } = await syncClient.applySyncResult({
+      ({ activeSchedule, nextState } = await syncClient.applySyncResult({
         gtfsRes: results.get(FetchJobKind.GTFS),
         cachedSchedule,
         activeSchedule,
@@ -548,7 +649,6 @@ export class PluginRunner {
       zone: station.zone,
       theme,
       source,
-      gtfs_cache: gtfsCache,
       status_label: PluginRunner.#formatStatusLabel(source, apiKey, errKind, quietOvernight, asOf),
       ...directionLabelsForStation(station.id, isWeekend),
       alert,
@@ -556,6 +656,18 @@ export class PluginRunner {
       nb: BoardBuilder.cleanMinimalRows(nbMerged),
       sb: BoardBuilder.cleanMinimalRows(sbMerged),
     };
+
+    const rawPrev = this.#input?.trmnl?.previous_merge_variables;
+    const prevMerge =
+      rawPrev && typeof rawPrev === "object" && !Array.isArray(rawPrev) ? rawPrev : null;
+    if (
+      PluginRunner.#shouldReusePrevious(prevMerge, out, nowParts.minOfDay, wxSettingChanged) &&
+      prevMerge
+    ) {
+      const { trmnl_state: _oldState, ...cleanPrev } = prevMerge;
+      return nextState ? { ...cleanPrev, trmnl_state: nextState } : cleanPrev;
+    }
+
     if (nextState) out.trmnl_state = nextState;
     return out;
   }

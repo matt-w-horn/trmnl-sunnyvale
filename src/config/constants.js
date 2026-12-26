@@ -238,14 +238,6 @@ export const DAYPARTS = /* @__PURE__ */ F(
 export const BoardSource = /* @__PURE__ */ F({ LIVE: "live", SCHEDULE: "schedule" });
 /** @typedef {typeof BoardSource[keyof typeof BoardSource]} BoardSourceValue */
 
-export const GtfsCacheState = /* @__PURE__ */ F({
-  WARM: "warm",
-  STATIC: "static",
-  NOT_MODIFIED: "304",
-  SYNCED: "synced",
-});
-/** @typedef {typeof GtfsCacheState[keyof typeof GtfsCacheState]} GtfsCacheStateValue */
-
 export const GtfsSource = /* @__PURE__ */ F({
   TRILLIUM: "trillium",
   SF511: "511",
@@ -348,6 +340,9 @@ export const BoardLimits = /* @__PURE__ */ F({
   ALERT_MAX_LEN: 78,
   ALERT_TRUNC_LEN: 75,
   RAIN_WARN_PCT: 30,
+  WX_REFRESH_TEMP_DELTA: 3,
+  WX_REFRESH_RAIN_DELTA: 20,
+  WX_PIGGYBACK_MAX_MIN: 120,
   SUB_FETCH_TIMEOUT_MS: 2500,
   LIVE_511_TIMEOUT_MS: 3000,
   RUN_DEADLINE_MS: 3800,

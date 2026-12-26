@@ -327,7 +327,7 @@ export class BoardBuilder {
   /**
    * Constructs a complete DepartureRow (detail strings + vertical route track) for either
    * a live 511 visit or a GTFS scheduled departure.
-   * @param {{ direction: DirectionValue, train: string, svc: { type: ServiceTypeValue, label: string, badge: string }, depMin: number, depMs: number, dur: number | null, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, minsAway: number, offsets: WaypointOffsets | undefined }} p
+   * @param {{ direction: DirectionValue, train: string, svc: { type: ServiceTypeValue, label: string, badge: string }, depMin: number, depMs: number, displayMs?: number, dur: number | null, dest: DestinationValue, delay: number, canceled: boolean, live: boolean, minsAway: number, offsets: WaypointOffsets | undefined }} p
    * @returns {DepartureRow}
    */
   #makeRow(p) {
@@ -354,6 +354,7 @@ export class BoardBuilder {
       offsets: p.offsets,
       canceled: p.canceled,
     });
+    const baseMs = p.displayMs ?? p.depMs;
     return {
       train: p.train || p.svc.badge,
       type: p.svc.type,
@@ -368,7 +369,7 @@ export class BoardBuilder {
       arr_short: arrTp ? arrTp.short : "",
       arr_full: arrTp ? arrTp.full : "",
       arr_dest: arrDest,
-      arr_epoch_ms: p.dur != null ? p.depMs + p.dur * TimeConst.MS_PER_MIN : null,
+      arr_epoch_ms: p.dur != null ? baseMs + p.dur * TimeConst.MS_PER_MIN : null,
       dest: p.dest,
       delay: p.delay,
       canceled: p.canceled,
@@ -428,20 +429,21 @@ export class BoardBuilder {
       if (!Number.isFinite(depMs) || depMs < minDepMs) continue;
 
       const aimedMs = aimedIso ? Date.parse(aimedIso) : depMs;
-      const rawDelayMin = Number.isFinite(aimedMs)
-        ? Math.round((depMs - aimedMs) / TimeConst.MS_PER_MIN)
-        : 0;
+      const hasAimed = Number.isFinite(aimedMs);
+      const rawDelayMin = hasAimed ? Math.round((depMs - aimedMs) / TimeConst.MS_PER_MIN) : 0;
       const delay = rawDelayMin >= BoardLimits.DELAY_REPORT_MIN ? rawDelayMin : 0;
+      const displayMs =
+        hasAimed && Math.abs(rawDelayMin) < BoardLimits.DELAY_REPORT_MIN ? aimedMs : depMs;
 
       const canceled = depStatus.includes("cancel");
 
-      const dedupKey = train || String(Math.round(depMs / TimeConst.MS_PER_MIN));
+      const dedupKey = train || String(Math.round(displayMs / TimeConst.MS_PER_MIN));
       if (seen.has(dedupKey)) continue;
       seen.add(dedupKey);
 
       const svc = BoardBuilder.classifyService(mvj.LineRef || mvj.PublishedLineName, train);
       const meta = this.#trainMeta.get(`${direction}:${train}`);
-      const depParts = this.#clock.getParts(new Date(depMs));
+      const depParts = this.#clock.getParts(new Date(displayMs));
       const dur = meta
         ? meta.dur
         : this.#isDefaultStation
@@ -457,6 +459,7 @@ export class BoardBuilder {
           svc,
           depMin: depParts.minOfDay,
           depMs,
+          displayMs,
           dur,
           dest,
           delay,
